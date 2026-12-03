@@ -274,10 +274,36 @@ function renderDash() {
   const activos = clientes.filter(c=>c.saldo>0);
   const capital = clientes.reduce((a,c)=>a+c.monto,0);
   const saldoTotal = clientes.reduce((a,c)=>a+c.saldo,0);
-  const qCobro = activos.reduce((a,c)=>a+c.pq,0);
+
+  // Cobro Esperado: un préstamo quincenal siempre debe una cuota por
+  // quincena mientras esté activo, pero uno a 30 días vence UNA sola vez —
+  // solo cuenta aquí si ese vencimiento cae dentro de la quincena actual
+  // (si no, no es "esperado esta quincena", sea que ya venció antes o que
+  // venza después). Aparte se separa cuánto de ese total es de clientes ya
+  // marcados ATRASADO, para no mezclar "lo que deberían pagar todos" con
+  // "lo que es razonable esperar".
+  const rango = rangoQuincenaActual();
+  let qCobro = 0, qCobroMorosos = 0;
+  activos.forEach(c => {
+    const prod = c.producto || 'quincenal_fijo';
+    if (prod === 'unico_30d') {
+      const due = getQDueDate(c.inicio, 0, prod);
+      if (!due) return;
+      const d = soloFecha(due);
+      if (d < rango.inicio || d > rango.fin) return; // no vence esta quincena
+    }
+    qCobro += c.pq;
+    if (calcAlerta(c) === 'ATRASADO') qCobroMorosos += c.pq;
+  });
+
   const qKey = curQKey();
   const cobrado = Math.max(0, historial
     .filter(h=>h.qKey===qKey)
+    .reduce((a,h)=>h.accion==='PAGO' ? a+(h.monto||0) : h.accion==='REVERSO' ? a-(h.monto||0) : a, 0));
+  // Quincena pasada completa, para comparar visualmente contra la actual
+  const qKeyPrev = getQuincenas(2)[0].key;
+  const cobradoPrev = Math.max(0, historial
+    .filter(h=>h.qKey===qKeyPrev)
     .reduce((a,h)=>h.accion==='PAGO' ? a+(h.monto||0) : h.accion==='REVERSO' ? a-(h.monto||0) : a, 0));
 
   set('s-total', clientes.length);
@@ -286,7 +312,13 @@ function renderDash() {
   set('s-morosos', morosos.length);
   set('s-saldo', '$'+saldoTotal.toLocaleString('es-MX'));
   set('s-qcobro', '$'+qCobro.toLocaleString('es-MX'));
+  const subMor = document.getElementById('s-qcobro-mor');
+  if (subMor) {
+    if (qCobroMorosos > 0) { subMor.textContent = `⚠ $${qCobroMorosos.toLocaleString('es-MX')} de clientes atrasados`; subMor.style.display = ''; }
+    else subMor.style.display = 'none';
+  }
   set('s-cobrado', '$'+cobrado.toLocaleString('es-MX'));
+  set('s-cobrado-prev', '$'+cobradoPrev.toLocaleString('es-MX'));
   set('dash-date', new Date().toLocaleDateString('es-MX',{weekday:'long',year:'numeric',month:'long',day:'numeric'}));
 
   // Badge sidebar + título dinámico
@@ -432,6 +464,47 @@ async function initPago(cid, qIdx, qKeyFijo) {
       delete _pendingOrigHtml[key];
     }, 2500);
   }
+}
+
+/* ============================================================
+   CELEBRACIÓN — préstamo terminado
+============================================================ */
+let _celebrando = false, _celebraCola = [];
+function celebrarPrestamoTerminado(nombre) {
+  _celebraCola.push(nombre);
+  if (_celebrando) return;
+  _celebrando = true;
+  _mostrarSiguienteCelebracion();
+}
+function _mostrarSiguienteCelebracion() {
+  const nombre = _celebraCola.shift();
+  if (nombre === undefined) { _celebrando = false; return; }
+  const cap = document.getElementById('celebra-cap');
+  if (!cap) { _celebrando = false; return; }
+  const confeti = Array.from({length: 18}, (_, i) => {
+    const left = Math.round(Math.random() * 100);
+    const delay = (Math.random() * 0.5).toFixed(2);
+    const dur = (1.3 + Math.random() * 0.8).toFixed(2);
+    const colores = ['var(--accent)', 'var(--warn)', 'var(--purple)', 'var(--info)'];
+    const color = colores[i % colores.length];
+    return `<div class="celebra-confeti" style="left:${left}%;background:${color};animation-delay:${delay}s;animation-duration:${dur}s"></div>`;
+  }).join('');
+  cap.innerHTML = `${confeti}<div class="celebra-card">
+    <div class="celebra-trofeo"><i class="fas fa-trophy"></i></div>
+    <div class="celebra-tit">¡Préstamo Terminado!</div>
+    <div class="celebra-nom">${esc(nombre)}</div>
+    <div class="celebra-sub">Liquidado por completo</div>
+  </div>`;
+  requestAnimationFrame(() => cap.classList.add('on'));
+  setTimeout(() => {
+    cap.classList.remove('on');
+    setTimeout(() => { cap.innerHTML = ''; _mostrarSiguienteCelebracion(); }, 350);
+  }, 3200);
+}
+// Se llama justo después de aplicar un cobro: si el acreditado TENÍA saldo
+// antes y se quedó en $0 justo ahora, es la primera vez que se liquida.
+function celebrarSiTerminado(saldoAntes, saldoNuevo, nombre) {
+  if ((saldoAntes||0) > 0 && saldoNuevo === 0) celebrarPrestamoTerminado(nombre);
 }
 
 function showUndo(nombre, wasPago) {

@@ -12,7 +12,7 @@
 <script>
   // Versión de esta página. js/app.js debe declarar la misma: si no coincide,
   // o un script no carga, se avisa en vez de dejar el login en "Cargando…".
-  window.HD_VERSION = '20261105';
+  window.HD_VERSION = '20261203';
   (function () {
     const OPCIONALES = /\/js\/(config-real|firebase-prueba\.local)\.js/;
     let scriptFallido = false;
@@ -198,6 +198,24 @@ select.fc option{background:var(--surface)}
 .sc.p .si{background:rgba(139,92,246,.1);color:var(--purple)}
 .sv{font-family:'Syne',sans-serif;font-size:clamp(1.2rem,4.5vw,1.9rem);font-weight:800;line-height:1.1;overflow-wrap:anywhere}
 .sl{font-size:.76rem;color:var(--muted);margin-top:4px}
+.sl2{font-size:.71rem;color:var(--warn);margin-top:3px}
+
+/* CELEBRACIÓN — préstamo terminado */
+#celebra-cap{position:fixed;inset:0;z-index:9500;pointer-events:none;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.celebra-confeti{position:absolute;top:-10px;width:8px;height:14px;border-radius:2px;opacity:0;animation:celConfeti 1.8s ease-in forwards}
+@keyframes celConfeti{0%{opacity:1;transform:translateY(0) rotate(0)}100%{opacity:0;transform:translateY(100vh) rotate(540deg)}}
+.celebra-card{background:var(--card);border:1px solid var(--accent);border-radius:var(--radius-lg);padding:28px 36px;text-align:center;box-shadow:0 10px 50px rgba(0,229,160,.25),var(--shadow);transform:scale(.6);opacity:0;transition:transform .45s cubic-bezier(.34,1.56,.64,1),opacity .3s ease}
+#celebra-cap.on .celebra-card{transform:scale(1);opacity:1}
+.celebra-trofeo{font-size:2.6rem;color:var(--accent);margin-bottom:10px;animation:celBounce 1s ease-in-out infinite}
+@keyframes celBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.celebra-tit{font-family:'Syne',sans-serif;font-weight:800;font-size:1.3rem;color:var(--accent);letter-spacing:-.3px}
+.celebra-nom{font-size:.95rem;color:var(--text);margin-top:4px}
+.celebra-sub{font-size:.76rem;color:var(--muted);margin-top:6px;font-family:'DM Mono',monospace;text-transform:uppercase;letter-spacing:.06em}
+@media (prefers-reduced-motion: reduce){
+  .celebra-trofeo{animation:none}
+  .celebra-confeti{display:none}
+  .celebra-card{transition:opacity .3s ease}
+}
 
 /* TABLE */
 .tw{background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden}
@@ -394,6 +412,9 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 <!-- TOASTS -->
 <div id="toasts"></div>
 
+<!-- CELEBRACIÓN: préstamo terminado (se llena desde JS, ver celebrarPrestamoTerminado) -->
+<div id="celebra-cap"></div>
+
 <!-- Aviso fijo: trabajando sin sincronizar (modo local por fallo o rescate pendiente) -->
 <div id="banner-sinsync" class="banner-sinsync" hidden role="status">
   <span id="banner-sinsync-txt">⚠️ SIN SINCRONIZAR</span>
@@ -535,8 +556,9 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
     <div class="dgroup">
       <div class="dsec">Esta Quincena y Alertas</div>
       <div class="sg">
-        <div class="sc p"><div class="si"><i class="fas fa-calendar-check"></i></div><div class="sv" id="s-qcobro">$0</div><div class="sl">Cobro Esperado</div></div>
+        <div class="sc p"><div class="si"><i class="fas fa-calendar-check"></i></div><div class="sv" id="s-qcobro">$0</div><div class="sl">Cobro Esperado</div><div class="sl2" id="s-qcobro-mor" style="display:none"></div></div>
         <div class="sc"><div class="si"><i class="fas fa-check-circle"></i></div><div class="sv" id="s-cobrado">$0</div><div class="sl">Cobrado hasta Ahora</div></div>
+        <div class="sc"><div class="si"><i class="fas fa-history"></i></div><div class="sv" id="s-cobrado-prev">$0</div><div class="sl">Cobrado Quincena Pasada</div></div>
         <div class="sc d"><div class="si"><i class="fas fa-exclamation-triangle"></i></div><div class="sv" id="s-morosos">0</div><div class="sl">Morosos</div></div>
       </div>
     </div>
@@ -851,17 +873,17 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 </div>
 
 <!-- ?v= debe coincidir con HD_VERSION (arriba), sw.js y js/app.js -->
-<script src="js/datos.js?v=20261105"></script>
+<script src="js/datos.js?v=20261203"></script>
 <!-- Configuración del Firebase real: solo en la app publicada (el sitio de
      prueba no lo incluye; sin él, la app se detiene con un error claro) -->
-<script src="js/config-real.js?v=20261105"></script>
-<script src="js/sesion.js?v=20261105"></script>
-<script src="js/sync.js?v=20261105"></script>
-<script src="js/negocio.js?v=20261105"></script>
-<script src="js/ui.js?v=20261105"></script>
-<script src="js/export.js?v=20261105"></script>
-<script src="js/rescate.js?v=20261105"></script>
-<script src="js/app.js?v=20261105"></script>
+<script src="js/config-real.js?v=20261203"></script>
+<script src="js/sesion.js?v=20261203"></script>
+<script src="js/sync.js?v=20261203"></script>
+<script src="js/negocio.js?v=20261203"></script>
+<script src="js/ui.js?v=20261203"></script>
+<script src="js/export.js?v=20261203"></script>
+<script src="js/rescate.js?v=20261203"></script>
+<script src="js/app.js?v=20261203"></script>
 </body>
 </html>
 

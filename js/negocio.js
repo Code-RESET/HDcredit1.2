@@ -61,6 +61,15 @@ function diasDeAtraso(due, hoy = new Date()) {
   const dias = Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
   return Math.max(0, dias);
 }
+// Rango de días (ambos inclusive) de la quincena en la que estamos hoy —
+// usado para decidir si el pago único de un préstamo a 30 días vence DENTRO
+// de esta quincena (y por tanto cuenta en "Cobro Esperado") o no.
+function rangoQuincenaActual() {
+  const n = new Date(), y = n.getFullYear(), mo = n.getMonth();
+  return n.getDate() <= 15
+    ? { inicio: new Date(y, mo, 1), fin: new Date(y, mo, 15) }
+    : { inicio: new Date(y, mo, 16), fin: new Date(y, mo, finQuincena(y, mo)) };
+}
 
 function qsElapsed(inicio, producto = 'quincenal_fijo') {
   if (!inicio) return 0;
@@ -747,6 +756,10 @@ async function _registrarCobro(c, cid, qIdx, accion, opts) {
       ? `✅ Pago — ${c.nombre} $${c.pq.toLocaleString('es-MX')}${pend}`
       : `↩️ Revertido — ${c.nombre}${pend}`, accion === 'PAGO' ? 'ok' : 'wrn');
   }
+  // c.saldo es el saldo ANTES de este cobro (se leyó al entrar a la función);
+  // r.saldo ya es el nuevo. Si pasó de tener algo a quedar en $0, se liquidó
+  // ahora mismo — primera y única vez que debe celebrarse.
+  if (accion === 'PAGO') celebrarSiTerminado(c.saldo, r.saldo, c.nombre);
   if (!opts.sinDeshacer) { _lastPago = { cid, qIdx, accion, qKey }; showUndo(c.nombre, accion === 'PAGO'); }
   return { ok:true, estado, accion };
 }

@@ -352,4 +352,4 @@ window.abrirRevision=abrirRevision; window.reintentarRevision=reintentarRevision
 
 init();
 // Al final: si algo falló antes, index.html lo detecta y avisa.
-window.HD_APP_VERSION = '20261105';
+window.HD_APP_VERSION = '20261203';
