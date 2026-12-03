@@ -5,7 +5,7 @@ persona) pueda retomar el trabajo sin tener que re-explicar todo desde cero.
 **Si estás empezando una sesión nueva: lee este archivo primero, desde la
 última versión de `main`.**
 
-Última actualización: 2026-12-03, sobre el commit `675b0cc`.
+Última actualización: 2026-12-03, sobre el commit `331e727`.
 
 ## Qué es esto
 
@@ -30,32 +30,40 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
 - `js/ui.js` (`initPago`): el cobro del préstamo a 30 días ya no se
   etiqueta con la quincena que esté seleccionada en el Checklist — se
   etiqueta con la quincena real del día en que se cobra.
+- Animación "¡Préstamo Terminado!" al liquidar un acreditado (se dispara
+  una sola vez, justo al llegar a $0 por un cobro real).
+- "Cobro Esperado" ya no cuenta un préstamo a 30 días como si venciera
+  cada quincena — solo cuenta si su vencimiento real cae dentro de la
+  quincena actual (`rangoQuincenaActual()` en `js/negocio.js`). El total
+  ahora también muestra aparte cuánto de ese monto es de clientes ya
+  marcados ATRASADO (sub-texto bajo la tarjeta), sin excluirlos del total.
+- Nueva tarjeta "Cobrado Quincena Pasada" en el dashboard, para comparar a
+  simple vista contra la quincena inmediatamente anterior.
 
-## Qué falta (pendientes abiertos, ninguno iniciado todavía)
+## Qué falta (pendientes abiertos)
 
 1. **Recargos por atraso cobrados en efectivo no se cuentan en ningún
    total.** Hoy solo se muestran como referencia en Reporte Personal /
    Morosos; si se cobran, ese dinero no se suma a "Cobrado" ni a ningún
-   reporte.
+   reporte. *(no iniciado)*
 2. **No existe forma de marcar un préstamo como "dado por perdido /
    cancelado".** Mientras un acreditado no pague, su deuda sigue sumando
-   para siempre en "Saldo Pendiente" y "Cobro Esta Quincena" — es la causa
-   de que esos números se alejen cada vez más de lo que realmente entra al
-   banco. Esto fue lo que motivó la auditoría original (ver más abajo).
+   para siempre en "Saldo Pendiente" (y, aunque ahora se ve por separado,
+   también en "Cobro Esperado"). Es la causa de que esos números se alejen
+   cada vez más de lo que realmente entra al banco — ver "Cobro Esperado"
+   arriba para el paliativo que sí se aplicó (mostrar el monto de morosos
+   aparte); esto sigue siendo la solución de fondo. *(no iniciado)*
 3. **Las reglas de Firestore están en el repo pero no se publican solas.**
    No hay `firebase.json`/`.firebaserc` ni paso de despliegue — depende de
    copiar y pegar a mano en la consola de Firebase. Riesgo: que el repo y
    lo publicado en el proyecto real queden desincronizados sin que nadie
-   lo note.
+   lo note. *(no iniciado)*
 4. **No hay CI.** Las 118 pruebas existen pero nadie las corre
-   automáticamente en cada cambio.
+   automáticamente en cada cambio. *(no iniciado)*
 5. **La app sigue siendo solo control de cobros, no contabilidad.** No
    registra gastos, retiros ni efectivo en caja — por diseño, no es un
    bug, pero conviene no esperar que esos números cuadren con el banco al
-   centavo.
-
-Ninguno de estos 5 puntos se ha empezado a construir — quedaron
-pendientes de que el dueño del negocio confirme cuál quiere primero.
+   centavo. *(decisión de alcance, no un pendiente técnico)*
 
 ## Cómo abrir una sesión nueva para seguir trabajando aquí
 
