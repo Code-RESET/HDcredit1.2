@@ -125,3 +125,26 @@ test('el respaldo JSON exportado incluye acreditados e historial', async ({ page
   expect(payload.clientes[0].nombre).toBe('PRUEBA SMOKE 5');
   expect(payload.historial.length).toBe(1);
 });
+
+test('Ganancia Quincena muestra solo el interés del cobro y se anula con REVERSO', async ({ page }) => {
+  // $5,000 a 6 quincenas: pago $1,083, capital por pago 5000/6 = $833.33,
+  // así que la ganancia de ese cobro es $249.67 → se muestra $250.
+  await crearAcreditado(page, 'PRUEBA GANANCIA');
+  await irA(page, 'Panel Principal');
+  await expect(page.locator('#s-ganancia')).toHaveText('$0');
+
+  await irA(page, 'Control de Cobros');
+  await cobrarPrimeraQuincena(page);
+  await irA(page, 'Panel Principal');
+  await expect(page.locator('#s-cobrado')).toHaveText('$1,083');
+  await expect(page.locator('#s-ganancia')).toHaveText('$250');
+
+  await irA(page, 'Control de Cobros');
+  await page.locator('.pb2.ck').first().click();
+  await page.waitForTimeout(300);
+  await page.click('.rev-item');
+  await page.click('#rev-ok');
+  await page.waitForTimeout(400);
+  await irA(page, 'Panel Principal');
+  await expect(page.locator('#s-ganancia')).toHaveText('$0');
+});

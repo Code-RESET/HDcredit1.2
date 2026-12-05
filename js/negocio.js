@@ -71,6 +71,34 @@ function rangoQuincenaActual() {
     : { inicio: new Date(y, mo, 16), fin: new Date(y, mo, finQuincena(y, mo)) };
 }
 
+// Ganancia real (interés) de UN movimiento del historial: lo cobrado menos
+// la parte que es tu capital de regreso. Quincenal: capital = monto ÷ plazo
+// en cada pago (reparto lineal). 30 Días: capital = monto completo, en su
+// único pago. Un REVERSO resta lo mismo que sumó su PAGO; AJUSTE no cuenta.
+// Si el acreditado ya no existe no se puede saber su capital: devuelve null
+// para que quien llame lo cuente aparte en vez de inventar una cifra.
+function gananciaDeMovimiento(h, porId) {
+  if (!h || (h.accion !== 'PAGO' && h.accion !== 'REVERSO')) return 0;
+  const c = porId.get(h.clienteId);
+  if (!c || !c.monto) return null;
+  const prod = c.producto || 'quincenal_fijo';
+  const capital = prod === 'unico_30d' ? c.monto : c.monto / (c.nq || 1);
+  const g = (h.monto || 0) - capital;
+  return h.accion === 'PAGO' ? g : -g;
+}
+// Ganancia de toda una quincena (por su qKey). Devuelve también cuántos
+// movimientos no se pudieron calcular, para avisarlo en pantalla.
+function gananciaQuincena(qKey) {
+  const porId = new Map(clientes.map(c => [c.id, c]));
+  let total = 0, sinDatos = 0;
+  historial.forEach(h => {
+    if (h.qKey !== qKey) return;
+    const g = gananciaDeMovimiento(h, porId);
+    if (g === null) sinDatos++; else total += g;
+  });
+  return { total: Math.max(0, Math.round(total)), sinDatos };
+}
+
 function qsElapsed(inicio, producto = 'quincenal_fijo') {
   if (!inicio) return 0;
   const start = new Date(inicio + 'T12:00:00');
