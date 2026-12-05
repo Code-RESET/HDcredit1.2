@@ -1,6 +1,6 @@
 // Al publicar cambios, sube VERSION aquí, en index.html (HD_VERSION y los
 // ?v= de los scripts) y en js/app.js (HD_APP_VERSION). Una prueba lo verifica.
-const VERSION = '20261203';
+const VERSION = '20261205';
 const CACHE = 'hdcredit-' + VERSION;
 // La app completa se guarda de una vez: si algo falla, esta versión no se
 // instala y sigue la anterior, sin mezclar HTML y JS de versiones distintas.

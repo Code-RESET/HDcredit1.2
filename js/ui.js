@@ -319,6 +319,15 @@ function renderDash() {
   }
   set('s-cobrado', '$'+cobrado.toLocaleString('es-MX'));
   set('s-cobrado-prev', '$'+cobradoPrev.toLocaleString('es-MX'));
+  // Ganancia real de la quincena actual: solo el interés de lo cobrado,
+  // sin el capital que regresa (ver gananciaQuincena en negocio.js).
+  const gan = gananciaQuincena(qKey);
+  set('s-ganancia', '$'+gan.total.toLocaleString('es-MX'));
+  const subGan = document.getElementById('s-ganancia-sub');
+  if (subGan) {
+    if (gan.sinDatos > 0) { subGan.textContent = `⚠ ${gan.sinDatos} cobro(s) sin datos del préstamo, no incluidos`; subGan.style.display = ''; }
+    else subGan.style.display = 'none';
+  }
   set('dash-date', new Date().toLocaleDateString('es-MX',{weekday:'long',year:'numeric',month:'long',day:'numeric'}));
 
   // Badge sidebar + título dinámico
