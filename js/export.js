@@ -114,13 +114,15 @@ function _generarReporteCartera() {
   const activos = clientes.filter(c => (c.saldo || 0) > 0);
   if (!activos.length) { toast('No hay cuentas activas para reportar', 'err'); return; }
 
-  const qselEl = document.getElementById('qsel');
-  const qKey = (qselEl && qselEl.value) || curQKey();
+  // Siempre la quincena de HOY: saldos y pagos del reporte son los actuales,
+  // ponerles el título de otra quincena sería engañoso.
+  const qKey = curQKey();
   const labelQ = labelQuincenaLarga(qKey);
 
   const cuentasActivas = activos.length;
   const saldoPorCobrar = activos.reduce((a, c) => a + (c.saldo || 0), 0);
-  const cobroEsperadoQ = activos.reduce((a, c) => a + (c.pq || 0), 0);
+  const cobroEsperadoQ = cobroEsperado().total; // mismo cálculo que el Panel
+  const sumaPagoQ = activos.reduce((a, c) => a + (c.pq || 0), 0);
   const montoTotal = activos.reduce((a, c) => a + (c.monto || 0), 0);
   const atrasados = activos.filter(c => calcAlerta(c) === 'ATRASADO').length;
 
@@ -160,7 +162,7 @@ function _generarReporteCartera() {
     [],
     ['NOMBRE', 'MONTO', 'PAGO Q', 'PLAZO', 'Q PAGADAS', 'Q RESTANTES', 'SALDO', 'ESTADO', 'INICIO'],
     ...filas,
-    [`TOTALES (${cuentasActivas} cuentas)`, montoTotal, cobroEsperadoQ, '', '', '', saldoPorCobrar, '', ''],
+    [`TOTALES (${cuentasActivas} cuentas)`, montoTotal, sumaPagoQ, '', '', '', saldoPorCobrar, '', ''],
     [],
     [`Generado el ${fechaHoy} · Cuentas liquidadas excluidas`]
   ];
@@ -248,7 +250,8 @@ function prepararRestauracion(payload) {
     toast('Archivo inválido o sin clientes', 'err'); return null;
   }
   const validos = payload.clientes.filter(clienteImportadoValido)
-    .map(c => ({ ...c, createdAt: c.createdAt || new Date().toISOString() }));
+    // Sin saldo en el archivo se calcula: quincenas faltantes × pago
+    .map(c => ({ ...c, saldo: Number.isFinite(c.saldo) ? c.saldo : (c.nq - c.pagadas) * c.pq, createdAt: c.createdAt || new Date().toISOString() }));
   const omitidos = payload.clientes.length - validos.length;
   if (!validos.length) { toast('Archivo inválido: sin registros con estructura correcta', 'err'); return null; }
   const hist = (Array.isArray(payload.historial) ? payload.historial : [])

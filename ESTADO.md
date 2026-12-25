@@ -5,7 +5,7 @@ persona) pueda retomar el trabajo sin tener que re-explicar todo desde cero.
 **Si estás empezando una sesión nueva: lee este archivo primero, desde la
 última versión de `main`.**
 
-Última actualización: 2026-12-05 (tarjeta Ganancia Quincena).
+Última actualización: 2026-12-24 (cuentas del Panel, versión 20261224).
 
 ## Qué es esto
 
@@ -23,8 +23,8 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
   quedaba solo en el teléfono y se revertía solo).
 - Cola de cobros offline con transacciones idempotentes + panel de "cobros
   por revisar" para posibles choques entre teléfonos.
-- 119 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
-  rescate de datos y versionado (`npm test` — ver README para el detalle de
+- 134 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
+  cuentas del Panel, rescate de datos y versionado (`npm test` — ver README para el detalle de
   cómo correrlas en un sandbox sin acceso a `cdn.playwright.dev`, hay que
   apuntar `executablePath` al Chromium ya instalado).
 - `js/ui.js` (`initPago`): el cobro del préstamo a 30 días ya no se
@@ -45,6 +45,21 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
   `gananciaQuincena()` de `js/negocio.js`. No incluye recargos (pendiente 1)
   y no descuenta préstamos perdidos (pendiente 2).
 
+- **Cuentas del Panel (versión 20261224).** Reglas que valen ahora:
+  - Cobrado, Ganancia y la gráfica salen de `pagosVigentes()` (`js/negocio.js`):
+    pagos no revertidos, por la **fecha en que se registraron** (`ts`).
+    `qKey` es solo la quincena elegida en el Checklist; no se usa para sumar.
+  - Un REVERSO anula a su PAGO en la quincena original.
+  - Cada PAGO nuevo guarda `capital` y `vence`. En los viejos, el capital se
+    deduce del préstamo (o del "antes" del primer AJUSTE posterior).
+  - Eliminar un acreditado conserva su historial de cobros.
+  - Cobro Esperado (`cobroEsperado()`): cuotas sin pagar que vencen a más
+    tardar al cierre de la quincena (atrasos incluidos) + las ya cobradas en
+    ella. El Reporte de Cartera usa el mismo cálculo.
+  - Atrasos y recargos van por cuota (`cuotasVencidas()`), sin suponer que se
+    pagó en orden.
+  - Cambiar a mano las quincenas pagadas pregunta si es dinero o corrección.
+
 ## Qué falta (pendientes abiertos)
 
 1. **Recargos por atraso cobrados en efectivo no se cuentan en ningún
@@ -63,7 +78,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
    copiar y pegar a mano en la consola de Firebase. Riesgo: que el repo y
    lo publicado en el proyecto real queden desincronizados sin que nadie
    lo note. *(no iniciado)*
-4. **No hay CI.** Las 119 pruebas existen pero nadie las corre
+4. **No hay CI.** Las 134 pruebas existen pero nadie las corre
    automáticamente en cada cambio. *(no iniciado)*
 5. **La app sigue siendo solo control de cobros, no contabilidad.** No
    registra gastos, retiros ni efectivo en caja — por diseño, no es un
@@ -106,4 +121,4 @@ existen para que no se repita.
 | `js/app.js` | Morosos, helpers de modal/toast, versión de la app, arranque. |
 | `js/config-real.js` | Config real de Firebase (committeada; la protección real son las reglas, no este archivo). |
 | `firestore.rules` | Quién puede leer/escribir — fuente de verdad, pero se publica a mano. |
-| `tests/` | 119 pruebas Playwright (smoke, login, cobros seguros). |
+| `tests/` | 134 pruebas Playwright (smoke, login, cobros seguros, cuentas). |

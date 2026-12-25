@@ -23,11 +23,13 @@ function labelQuincenaLarga(qKey) {
   const M = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   return `${d === 15 ? 'Primera' : 'Segunda'} de ${M[m - 1]} ${y}`;
 }
-function curQKey() {
-  const n = new Date(), y = n.getFullYear(), mo = n.getMonth();
+// Quincena (qKey) a la que pertenece una fecha cualquiera
+function qKeyDeFecha(n) {
+  const y = n.getFullYear(), mo = n.getMonth();
   const d = n.getDate()<=15?15:new Date(y,mo+1,0).getDate();
   return `${y}-${String(mo+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 }
+function curQKey() { return qKeyDeFecha(new Date()); }
 
 /* ============================================================
    ATRASADO — cálculo real por fechas
@@ -64,39 +66,148 @@ function diasDeAtraso(due, hoy = new Date()) {
 // Rango de días (ambos inclusive) de la quincena en la que estamos hoy —
 // usado para decidir si el pago único de un préstamo a 30 días vence DENTRO
 // de esta quincena (y por tanto cuenta en "Cobro Esperado") o no.
+// El fin es el último día REAL del mes: con día 30 fijo, un préstamo a 30
+// días que vence el 31 no caía en ninguna quincena.
 function rangoQuincenaActual() {
   const n = new Date(), y = n.getFullYear(), mo = n.getMonth();
   return n.getDate() <= 15
     ? { inicio: new Date(y, mo, 1), fin: new Date(y, mo, 15) }
-    : { inicio: new Date(y, mo, 16), fin: new Date(y, mo, finQuincena(y, mo)) };
+    : { inicio: new Date(y, mo, 16), fin: new Date(y, mo + 1, 0) };
 }
 
-// Ganancia real (interés) de UN movimiento del historial: lo cobrado menos
-// la parte que es tu capital de regreso. Quincenal: capital = monto ÷ plazo
-// en cada pago (reparto lineal). 30 Días: capital = monto completo, en su
-// único pago. Un REVERSO resta lo mismo que sumó su PAGO; AJUSTE no cuenta.
-// Si el acreditado ya no existe no se puede saber su capital: devuelve null
-// para que quien llame lo cuente aparte en vez de inventar una cifra.
-function gananciaDeMovimiento(h, porId) {
-  if (!h || (h.accion !== 'PAGO' && h.accion !== 'REVERSO')) return 0;
-  const c = porId.get(h.clienteId);
-  if (!c || !c.monto) return null;
-  const prod = c.producto || 'quincenal_fijo';
-  const capital = prod === 'unico_30d' ? c.monto : c.monto / (c.nq || 1);
-  const g = (h.monto || 0) - capital;
-  return h.accion === 'PAGO' ? g : -g;
+/* ============================================================
+   DINERO COBRADO — fuente única para Cobrado, Ganancia y la gráfica
+   El historial nunca se reescribe: un REVERSO es otro movimiento. Aquí se
+   empareja cada REVERSO con el PAGO que anula (mismo acreditado y misma
+   cuota) y se quitan los dos, así el reverso corrige la quincena del pago
+   ORIGINAL y no la quincena en que se tocó el botón.
+============================================================ */
+// ¿El AJUSTE convirtió el registro en otro préstamo (renovación)?
+function esRenovacion(h) {
+  const a = h.antes, d = h.despues;
+  return !!(a && d) && (d.pagadas || 0) < (a.pagadas || 0)
+    && (a.monto !== d.monto || a.nq !== d.nq || a.producto !== d.producto);
 }
-// Ganancia de toda una quincena (por su qKey). Devuelve también cuántos
-// movimientos no se pudieron calcular, para avisarlo en pantalla.
-function gananciaQuincena(qKey) {
+// PAGOs que siguen en pie (no revertidos), del más viejo al más nuevo.
+function pagosVigentes(lista = historial) {
+  const ms = h => { const t = Date.parse(h.ts); return Number.isNaN(t) ? 0 : t; };
+  // historial viene del más nuevo al más viejo: se invierte antes de ordenar
+  // para que dos movimientos con la misma hora conserven su orden real
+  const orden = lista.filter(Boolean).slice().reverse().sort((a, b) => ms(a) - ms(b));
+  const abiertos = new Map(), anulados = new Set(), pagos = [];
+  orden.forEach(h => {
+    const k = h.clienteId + '|' + h.qIndex;
+    if (h.accion === 'PAGO') {
+      pagos.push(h);
+      if (!abiertos.has(k)) abiertos.set(k, []);
+      abiertos.get(k).push(h);
+    } else if (h.accion === 'REVERSO') {
+      const p = (abiertos.get(k) || []).pop();
+      if (p) anulados.add(p); // sin PAGO conocido no hay dinero que restar
+    } else if (h.accion === 'AJUSTE' && esRenovacion(h)) {
+      // Los pagos del préstamo anterior ya no se pueden revertir desde el nuevo
+      [...abiertos.keys()].filter(x => x.startsWith(h.clienteId + '|')).forEach(x => abiertos.delete(x));
+    }
+  });
+  return pagos.filter(h => !anulados.has(h));
+}
+// El pago en pie de una cuota concreta (el que un REVERSO anularía)
+function pagoVigenteDe(cid, qIdx) {
+  const suyos = historial.filter(h => h && h.clienteId === cid);
+  const desde = suyos.filter(h => h.accion === 'AJUSTE' && esRenovacion(h)).map(h => String(h.ts)).sort().pop() || '';
+  return pagosVigentes(suyos).filter(h => h.qIndex === qIdx && String(h.ts) >= desde).pop() || null;
+}
+// Quincena en la que se REGISTRÓ el cobro. La etiqueta h.qKey es solo la
+// quincena elegida en el Checklist: no dice cuándo entró el dinero.
+function qKeyDeCobro(h) {
+  const d = new Date(h.ts);
+  return h.ts && !Number.isNaN(d.getTime()) ? qKeyDeFecha(d) : h.qKey;
+}
+function cobradoEnQuincena(qKey, vigentes = pagosVigentes()) {
+  return vigentes.reduce((a, h) => qKeyDeCobro(h) === qKey ? a + (h.monto || 0) : a, 0);
+}
+
+// Parte de un pago que es capital de regreso (reparto lineal; en 30 Días es
+// el monto completo, en su único pago).
+function capitalPorPago(c) {
+  if (!c || !c.monto) return null;
+  return c.producto === 'unico_30d' ? c.monto : c.monto / (c.nq || 1);
+}
+// Capital de un PAGO ya registrado. Los nuevos lo guardan en el movimiento;
+// en los viejos se deduce de cómo era el préstamo ENTONCES: el primer AJUSTE
+// posterior al pago guarda los datos de "antes" del cambio.
+// Devuelve null si no hay forma de saberlo (no se inventa una cifra).
+function capitalDePago(h, c, lista = historial) {
+  if (Number.isFinite(h.capital)) return h.capital;
+  const aj = lista.filter(x => x && x.accion === 'AJUSTE' && x.clienteId === h.clienteId && x.antes && String(x.ts) > String(h.ts))
+    .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))[0];
+  return capitalPorPago(aj ? aj.antes : c);
+}
+// Ganancia de toda una quincena (por su qKey): lo cobrado menos el capital.
+// Devuelve también cuántos cobros no se pudieron calcular, para avisarlo.
+function gananciaQuincena(qKey, vigentes = pagosVigentes()) {
   const porId = new Map(clientes.map(c => [c.id, c]));
   let total = 0, sinDatos = 0;
-  historial.forEach(h => {
-    if (h.qKey !== qKey) return;
-    const g = gananciaDeMovimiento(h, porId);
-    if (g === null) sinDatos++; else total += g;
+  vigentes.forEach(h => {
+    if (qKeyDeCobro(h) !== qKey) return;
+    const capital = capitalDePago(h, porId.get(h.clienteId));
+    if (capital === null) sinDatos++; else total += (h.monto || 0) - capital;
   });
-  return { total: Math.max(0, Math.round(total)), sinDatos };
+  return { total: Math.round(total), sinDatos };
+}
+
+/* ============================================================
+   CUOTAS VENCIDAS Y COBRO ESPERADO
+============================================================ */
+// Pagos individuales del préstamo. Si faltan o no cuadran con `pagadas`
+// (registros viejos), se supone que se pagó en orden.
+function pagosDe(c) {
+  const nq = c.nq || 0, n = c.pagadas || 0;
+  if (Array.isArray(c.pagos)) {
+    const p = Array.from({ length: nq }, (_, i) => !!c.pagos[i]);
+    if (p.filter(Boolean).length === n) return p;
+  }
+  return Array.from({ length: nq }, (_, i) => i < n);
+}
+// Índices de las cuotas vencidas y sin pagar (no supone pagos en orden:
+// tras revertir la Q1, la vencida es la Q1 aunque la Q2 esté pagada).
+function cuotasVencidas(c) {
+  if (!c || !c.inicio || !c.nq) return [];
+  const limite = Math.min(qsElapsed(c.inicio, c.producto), c.nq);
+  return pagosDe(c).map((pagada, i) => (!pagada && i < limite) ? i : -1).filter(i => i >= 0);
+}
+// Cobro Esperado = cuotas que vencen a más tardar al cierre de esta quincena
+// y siguen sin pagar + las de ese grupo que ya se cobraron en la quincena.
+// Así, cobrar mueve dinero de "falta" a "cobrado" sin cambiar el total.
+// atrasado: la parte sin pagar que venció ANTES de esta quincena.
+function cobroEsperado(vigentes = pagosVigentes()) {
+  const { inicio, fin } = rangoQuincenaActual(), qKey = curQKey();
+  const porId = new Map(clientes.map(c => [c.id, c]));
+  let total = 0, atrasado = 0;
+  const conPago = new Set();
+  vigentes.forEach(h => {
+    if (qKeyDeCobro(h) !== qKey) return;
+    conPago.add(h.clienteId);
+    const c = porId.get(h.clienteId);
+    const vence = h.vence ? new Date(h.vence + 'T12:00:00') : (c ? getQDueDate(c.inicio, h.qIndex || 0, c.producto) : null);
+    if (vence && soloFecha(vence) > fin) return; // pago adelantado: no se esperaba aún
+    total += h.monto || 0;
+  });
+  clientes.forEach(c => {
+    if (!((c.saldo || 0) > 0)) return;
+    if (!c.inicio) { // sin fecha no hay vencimientos: se espera un pago por quincena
+      if (!conPago.has(c.id)) total += c.pq || 0;
+      return;
+    }
+    pagosDe(c).forEach((pagada, i) => {
+      if (pagada) return;
+      const vence = soloFecha(getQDueDate(c.inicio, i, c.producto));
+      if (vence > fin) return;
+      total += c.pq || 0;
+      if (vence < inicio) atrasado += c.pq || 0;
+    });
+  });
+  return { total, atrasado };
 }
 
 function qsElapsed(inicio, producto = 'quincenal_fijo') {
@@ -126,8 +237,7 @@ function qsElapsed(inicio, producto = 'quincenal_fijo') {
 function calcAlerta(c) {
   if (!c || !c.nq || c.saldo === 0 || (c.pagadas||0) >= c.nq) return '';
   if (!c.inicio) return '';
-  const expected = Math.min(qsElapsed(c.inicio, c.producto), c.nq);
-  return (c.pagadas||0) < expected ? 'ATRASADO' : '';
+  return cuotasVencidas(c).length ? 'ATRASADO' : '';
 }
 
 /* ============================================================
@@ -301,6 +411,15 @@ async function _saveC() {
       // Cambio de dinero (monto, plazo, producto o quincenas pagadas):
       // se aplica sobre el dato MÁS RECIENTE y deja un AJUSTE en historial.
       const nuevo = { producto, monto, nq, pq, pagadas };
+      // Solo cambiaron las quincenas pagadas: ¿es dinero o una corrección?
+      const mismoPrestamo = producto === base.producto && monto === base.monto && nq === base.nq;
+      const dif = pagadas - base.pagadas;
+      let moverDinero = false;
+      if (mismoPrestamo && dif > 0) {
+        moverDinero = confirm(`Subiste las quincenas pagadas de ${base.pagadas} a ${pagadas}.\n\n¿Recibiste HOY ese dinero ($${(dif * pq).toLocaleString('es-MX')})?\n\nAceptar: se suma a Cobrado de esta quincena.\nCancelar: solo se corrige el registro, sin sumar a Cobrado.`);
+      } else if (mismoPrestamo && dif < 0) {
+        moverDinero = confirm(`Bajaste las quincenas pagadas de ${base.pagadas} a ${pagadas}.\n\n¿Esos pagos se anotaron por error?\n\nAceptar: se restan de Cobrado.\nCancelar: solo se corrige el registro, Cobrado no cambia.`);
+      }
       // Cobros de este acreditado aún sin subir: la nube no los tiene, así que
       // comparar daría un falso "otro teléfono cobró". Hay que esperar.
       if (USE_FB && leerCola().some(it => it.cid === eid)) {
@@ -319,14 +438,15 @@ async function _saveC() {
               const err = new Error('Otro teléfono registró un cobro mientras editabas. Cierra y vuelve a abrir "Editar".');
               err.code = 'hd/conflicto'; throw err;
             }
-            const aj = calcularAjuste(actual, nuevo, basicos);
+            const aj = calcularAjuste(actual, nuevo, basicos, moverDinero);
             tx.set(ref, aj.campos, {merge:true});
             tx.set(HIST().doc(aj.log.id), aj.log);
+            aj.movimientos.forEach(m => tx.set(HIST().doc(m.id), m));
             return aj;
           }), 20000, 'La nube no respondió');
           const i = clientes.findIndex(x => x.id === eid);
           if (i >= 0) clientes[i] = { ...clientes[i], ...res.campos };
-          if (!historial.some(h => h.id === res.log.id)) historial.unshift(res.log);
+          [res.log, ...res.movimientos].forEach(m => { if (!historial.some(h => h.id === m.id)) historial.unshift(m); });
           refresh();
         } catch(e) {
           if (e.code !== 'hd/conflicto') reportarError('Guardar ajuste de acreditado', e);
@@ -336,9 +456,9 @@ async function _saveC() {
       } else {
         const i = clientes.findIndex(x=>x.id===eid);
         if (i < 0) { toast('Acreditado no encontrado', 'err'); return; }
-        const aj = calcularAjuste(clientes[i], nuevo, basicos);
+        const aj = calcularAjuste(clientes[i], nuevo, basicos, moverDinero);
         clientes[i] = {...clientes[i], ...aj.campos};
-        historial.unshift(aj.log);
+        historial.unshift(...aj.movimientos, aj.log);
         saveLocal(); refresh();
       }
     }
@@ -368,34 +488,40 @@ async function _saveC() {
 
 function confirmDel(id) {
   const c = clientes.find(x=>x.id===id); if(!c) return;
-  document.getElementById('conf-msg').textContent = `¿Eliminar a ${c.nombre}? Esta acción no se puede deshacer.`;
+  const cobrado = pagosVigentes(historial.filter(h => h && h.clienteId === id)).reduce((a, h) => a + (h.monto || 0), 0);
+  document.getElementById('conf-msg').textContent = `¿Eliminar a ${c.nombre}? Esta acción no se puede deshacer.`
+    + (cobrado ? ` Los $${cobrado.toLocaleString('es-MX')} que ya le cobraste se conservan en Cobrado y en Historial. Si se anotaron por error, revierte los pagos antes de eliminar.` : '');
   document.getElementById('conf-ok').onclick = () => delC(id);
   om('m-confirm');
 }
 
+// Elimina el acreditado pero CONSERVA su historial: ese dinero sí entró. A
+// los pagos viejos que no guardaban su capital se les anota antes de borrar,
+// porque después ya no habría de dónde calcular la ganancia.
+function capitalesPorAnotar(movs, c) {
+  return movs.filter(h => h.accion === 'PAGO' && !Number.isFinite(h.capital))
+    .map(h => ({ id: h.id, capital: capitalDePago(h, c, movs) }))
+    .filter(x => x.id && x.capital !== null);
+}
 async function delC(id) {
+  const c = clientes.find(x => x.id === id);
   if (USE_FB) {
     try {
-      await CLI().doc(id).delete();
+      const snap = await HIST().where('clienteId', '==', id).get();
+      const batch = DB.batch();
+      capitalesPorAnotar(snap.docs.map(d => ({ ...d.data(), id: d.id })), c)
+        .forEach(x => batch.set(HIST().doc(x.id), { capital: x.capital }, { merge: true }));
+      batch.delete(CLI().doc(id));
+      await batch.commit(); // todo o nada
     } catch(e) {
+      reportarError('Eliminar acreditado', e);
       toast('No se pudo eliminar en la nube: ' + e.message, 'err');
       return;
     }
-    // Limpiar historial huérfano en Firestore (best-effort: el cliente ya se eliminó)
-    try {
-      const snap = await HIST().where('clienteId', '==', id).get();
-      if (snap.docs.length) {
-        const batch = DB.batch();
-        snap.docs.forEach(doc => batch.delete(doc.ref));
-        await batch.commit();
-      }
-    } catch(e) {
-      console.error('HD Crédit — no se pudo limpiar historial huérfano:', e);
-      toast('⚠️ Cliente eliminado, pero no se pudo limpiar su historial — revisa Firestore', 'wrn');
-    }
   } else {
+    const caps = new Map(capitalesPorAnotar(historial.filter(h => h.clienteId === id), c).map(x => [x.id, x.capital]));
+    historial = historial.map(h => caps.has(h.id) ? { ...h, capital: caps.get(h.id) } : h);
     clientes = clientes.filter(x=>x.id!==id);
-    historial = historial.filter(h=>h.clienteId!==id);
     saveLocal(); refresh();
   }
   cm('m-confirm');
@@ -431,18 +557,32 @@ function calcularCobro(c, pagosBase, qIdx, qKey, accion, logPrevio) {
   pagos[qIdx] = deseado;
   const pagadas = pagos.filter(Boolean).length;
   const saldo = Math.max(0, (c.nq - pagadas) * c.pq);
-  const alerta = calcAlerta({...c, pagadas, saldo});
+  const alerta = calcAlerta({...c, pagos, pagadas, saldo});
   const now = new Date();
   const log = {
     id: (logPrevio && logPrevio.id) || nuevoLogId(),
     clienteId: c.id, nombre: c.nombre,
-    monto: c.pq, qIndex: qIdx, qKey,
+    // Un REVERSO lleva el monto del pago que anula (el préstamo pudo cambiar)
+    monto: (logPrevio && Number.isFinite(logPrevio.monto)) ? logPrevio.monto : c.pq, qIndex: qIdx, qKey,
     accion,
     fecha: (logPrevio && logPrevio.fecha) || now.toLocaleDateString('es-MX'),
     hora: (logPrevio && logPrevio.hora) || now.toLocaleTimeString('es-MX'),
     ts: (logPrevio && logPrevio.ts) || now.toISOString()
   };
+  if (accion === 'PAGO') Object.assign(log, datosDelPrestamo(c, qIdx, logPrevio));
   return { pagos, pagadas, saldo, alerta, log, now };
+}
+// Foto del préstamo al momento de cobrar: cuánto del pago es capital y qué
+// día vencía la cuota. Editar o eliminar el acreditado después ya no cambia
+// las cuentas pasadas.
+function datosDelPrestamo(c, qIdx, previo) {
+  const out = {};
+  const capital = (previo && Number.isFinite(previo.capital)) ? previo.capital : capitalPorPago(c);
+  if (Number.isFinite(capital)) out.capital = capital;
+  const vence = getQDueDate(c.inicio, qIdx, c.producto);
+  if (previo && previo.vence) out.vence = previo.vence;
+  else if (vence) out.vence = fechaLocalISO(vence);
+  return out;
 }
 
 /* ============================================================
@@ -659,7 +799,10 @@ setInterval(() => { procesarColaCobros(); }, 30000);
 // Ajuste manual de monto/plazo/producto/quincenas pagadas sobre el dato más
 // reciente. Conserva los pagos individuales que ya existían y deja un
 // movimiento AJUSTE (monto 0, sin quincena: no cuenta como cobro).
-function calcularAjuste(actual, nuevo, basicos) {
+// moverDinero: el usuario confirmó que las quincenas que cambió a mano SÍ son
+// dinero (recibido hoy, o anotado por error): además del AJUSTE se registra
+// un PAGO o REVERSO por cada una, para que Cobrado cuadre con el saldo.
+function calcularAjuste(actual, nuevo, basicos, moverDinero = false) {
   const nq = nuevo.nq;
   const pagos = Array.isArray(actual.pagos)
     ? actual.pagos.slice(0, nq)
@@ -667,11 +810,12 @@ function calcularAjuste(actual, nuevo, basicos) {
   while (pagos.length < nq) pagos.push(false);
   const objetivo = Math.max(0, Math.min(nuevo.pagadas, nq));
   let cuenta = pagos.filter(Boolean).length;
+  const pagosAntes = [...pagos];
   for (let i = 0; i < nq && cuenta < objetivo; i++) if (!pagos[i]) { pagos[i] = true; cuenta++; }
   for (let i = nq - 1; i >= 0 && cuenta > objetivo; i--) if (pagos[i]) { pagos[i] = false; cuenta--; }
   const pagadas = cuenta;
   const saldo = Math.max(0, (nq - pagadas) * nuevo.pq);
-  const alerta = calcAlerta({ ...actual, ...nuevo, inicio: basicos.inicio, pagadas, saldo });
+  const alerta = calcAlerta({ ...actual, ...nuevo, inicio: basicos.inicio, pagos, pagadas, saldo });
   const antes = { producto: actual.producto || 'quincenal_fijo', monto: actual.monto, nq: actual.nq, pq: actual.pq, pagadas: actual.pagadas || 0, saldo: actual.saldo };
   const despues = { producto: nuevo.producto, monto: nuevo.monto, nq, pq: nuevo.pq, pagadas, saldo };
   const now = new Date();
@@ -682,7 +826,20 @@ function calcularAjuste(actual, nuevo, basicos) {
     antes, despues,
     fecha: now.toLocaleDateString('es-MX'), hora: now.toLocaleTimeString('es-MX'), ts: now.toISOString()
   };
-  return { campos: { ...basicos, ...nuevo, nq, pagos, pagadas, saldo, alerta }, log };
+  const movimientos = [];
+  if (moverDinero) pagos.forEach((pagada, i) => {
+    if (pagada === !!pagosAntes[i]) return;
+    const orig = pagada ? null : pagoVigenteDe(actual.id, i);
+    if (!pagada && !orig) return; // nunca se contó como cobrado: nada que restar
+    movimientos.push({
+      id: nuevoLogId(), clienteId: actual.id, nombre: basicos.nombre,
+      monto: orig ? orig.monto : nuevo.pq, qIndex: i, qKey: orig ? orig.qKey : curQKey(),
+      accion: pagada ? 'PAGO' : 'REVERSO',
+      ...(pagada ? datosDelPrestamo({ ...actual, ...nuevo, inicio: basicos.inicio }, i) : {}),
+      fecha: log.fecha, hora: log.hora, ts: log.ts
+    });
+  });
+  return { campos: { ...basicos, ...nuevo, nq, pagos, pagadas, saldo, alerta }, log, movimientos };
 }
 
 function camposCliente(r) {
@@ -725,13 +882,17 @@ async function registrarCobro(cid, qIdx, accion, opts = {}) {
 }
 
 async function _registrarCobro(c, cid, qIdx, accion, opts) {
-  const qKey = opts.qKey || document.getElementById('qsel').value;
+  // Un REVERSO se anota con la quincena y el monto del pago que anula, no con
+  // lo que esté seleccionado en el Checklist.
+  const orig = accion === 'REVERSO' ? pagoVigenteDe(cid, qIdx) : null;
+  const qKey = orig ? orig.qKey : (opts.qKey || (accion === 'REVERSO' ? curQKey() : document.getElementById('qsel').value));
+  const montoOrig = orig && Number.isFinite(orig.monto) ? { monto: orig.monto } : {};
   let r = null, estado = 'ok';
 
   if (USE_FB) {
     // El id del movimiento se fija UNA vez: la transacción, un reintento y
     // la cola offline usan el mismo, así nunca se duplica en el historial.
-    const logPrevio = { id: nuevoLogId() };
+    const logPrevio = { id: nuevoLogId(), ...montoOrig };
     let hecho = false;
     // Si este acreditado tiene movimientos en cola, el nuevo va DETRÁS de
     // ellos (en orden): un REVERSO no puede adelantarse al PAGO que aún no
@@ -765,7 +926,7 @@ async function _registrarCobro(c, cid, qIdx, accion, opts) {
     }
     if (r) aplicarCobroEnMemoria(cid, r);
   } else {
-    r = calcularCobro(c, c.pagos, qIdx, qKey, accion);
+    r = calcularCobro(c, c.pagos, qIdx, qKey, accion, montoOrig);
     if (r) { aplicarCobroEnMemoria(cid, r); saveLocal(); }
   }
 
