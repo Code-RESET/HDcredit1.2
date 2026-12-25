@@ -12,7 +12,7 @@
 <script>
   // Versión de esta página. js/app.js debe declarar la misma: si no coincide,
   // o un script no carga, se avisa en vez de dejar el login en "Cargando…".
-  window.HD_VERSION = '20261224';
+  window.HD_VERSION = '20261225';
   (function () {
     const OPCIONALES = /\/js\/(config-real|firebase-prueba\.local)\.js/;
     let scriptFallido = false;
@@ -254,7 +254,7 @@ tbody tr:last-child td{border-bottom:none}
 .ch-hd{display:flex;align-items:center;gap:12px;padding:18px;border-bottom:1px solid var(--border);flex-wrap:wrap;position:sticky;top:0;z-index:50;background:var(--card)}
 .qsel{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius);padding:7px 13px}
 .qsel select{background:none;border:none;color:var(--text);font-size:.9rem;font-weight:700;font-family:'Syne',sans-serif}
-.ci{display:grid;grid-template-columns:40px 1fr auto auto auto;align-items:center;gap:14px;padding:13px 18px;border-bottom:1px solid var(--border);transition:background var(--trans)}
+.ci{display:grid;grid-template-columns:40px minmax(0,1fr) auto auto auto;align-items:center;gap:14px;padding:13px 18px;border-bottom:1px solid var(--border);transition:background var(--trans)}
 .ci:last-child{border-bottom:none}
 .ci:hover{background:rgba(255,255,255,.02)}
 .ci.paid{background:rgba(0,229,160,.07);box-shadow:inset 3px 0 0 var(--accent)}.ci.paid .cname{color:var(--accent)}
@@ -335,7 +335,10 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 .err-item{border:1px solid var(--border2);border-left:3px solid var(--danger);border-radius:var(--radius);padding:10px 12px;margin-bottom:8px}
 .err-meta{font-size:.72rem;color:var(--muted);font-family:'DM Mono',monospace}
 .err-msg{font-size:.84rem;margin-top:3px;overflow-wrap:anywhere}
-#undo-bar{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid rgba(255,184,0,.3);border-radius:var(--radius);padding:10px 14px;margin:0 18px 10px;font-size:.84rem;position:relative;overflow:hidden}
+#undo-bar{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid rgba(255,184,0,.3);border-radius:var(--radius);padding:10px 14px;font-size:.84rem;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(70px + env(safe-area-inset-bottom,0px));width:min(440px,calc(100vw - 28px));z-index:6300;box-shadow:0 8px 28px rgba(0,0,0,.5);overflow:hidden}
+#sync-pill{display:none;position:fixed;top:20px;right:14px;z-index:590;background:var(--surface);border:1px solid var(--border2);border-radius:99px;padding:5px 11px;font-size:.72rem;color:var(--warn)}
+.aj-op{display:block;width:100%;text-align:left;margin-bottom:9px;padding:12px 14px;white-space:normal}
+.aj-op span{display:block;font-size:.76rem;color:var(--muted);font-weight:400;margin-top:3px}
 #undo-bar .undo-msg{flex:1;font-size:.83rem}
 .undo-btn{background:rgba(255,184,0,.12);color:var(--warn);border:1px solid rgba(255,184,0,.3);padding:6px 13px;border-radius:8px;font-size:.78rem;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px;font-family:inherit}
 .undo-btn:hover,.undo-btn:active{background:var(--warn);color:#000}
@@ -365,7 +368,8 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
   .ca{padding:14px 14px 40px}
   .dg{grid-template-columns:1fr}
   .fgrid{grid-template-columns:1fr}
-  .ci{grid-template-columns:32px 1fr auto}
+  .ci{grid-template-columns:32px minmax(0,1fr) auto}
+  #sync-pill:not([hidden]){display:block}
   .cdet{display:none}
   .ci > div:last-child{grid-column:1/-1;justify-content:flex-start;padding-top:2px}
   /* Touch targets mínimos WCAG 44×44px en móvil */
@@ -375,6 +379,18 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 @media(max-width:480px){
   .sg{grid-template-columns:1fr 1fr}
   .ci{padding:11px 12px}
+}
+/* IMPRIMIR: solo la vista abierta, completa y en tinta oscura */
+@media print{
+  :root{--bg:#fff;--card:#fff;--surface:#fff;--text:#111;--muted:#444;--border:#bbb;--border2:#bbb;--accent:#066b4c;--warn:#7a5600;--danger:#a3132b;--info:#1d4ed8}
+  html,body{background:#fff!important;color:#111!important}
+  #sidebar,#ham,#sbov,#toasts,#undo-bar,#sync-pill,.err-badge,.banner-sinsync,.ha,.overlay{display:none!important}
+  *{animation:none!important;transition:none!important}
+  #main{margin:0!important}
+  .ph{padding-top:0}
+  .ts{max-height:none;overflow:visible}
+  thead th,tbody td:first-child,thead th:first-child{position:static}
+  tr{break-inside:avoid}
 }
 </style>
 </head>
@@ -480,6 +496,7 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 
 <!-- HAMBURGER -->
 <button id="ham" onclick="toggleSB()"><span></span><span></span><span></span></button>
+<div id="sync-pill" role="status" hidden></div>
 <div id="sbov" onclick="toggleSB()"></div>
 
 <!-- SIDEBAR -->
@@ -655,6 +672,7 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
         <th>Acreditado</th><th>Monto</th><th>Quincena</th><th>Fecha</th><th>Hora</th><th>Tipo</th>
       </tr></thead><tbody id="tb-h"></tbody></table></div>
       <div id="h-mas" style="padding:14px 18px;text-align:center;border-top:1px solid var(--border);display:none">
+        <p id="h-mas-nota" hidden style="font-size:.78rem;color:var(--muted);margin-bottom:8px">La búsqueda solo cubre el historial ya cargado.</p>
         <button class="btn btn-s btn-sm" id="h-mas-btn" onclick="cargarMasHistorial()"><i class="fas fa-history"></i> Cargar historial anterior</button>
       </div>
     </div>
@@ -779,6 +797,15 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 </div>
 
 <!-- Confirmar Eliminar -->
+<div class="overlay" id="m-ajuste" data-bloqueante role="dialog" aria-modal="true" aria-label="Tipo de cambio">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-hd"><div class="modal-title">¿Qué cambió?</div></div>
+    <p style="color:var(--muted);font-size:.85rem;margin-bottom:14px" id="aj-msg"></p>
+    <div id="aj-ops"></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn btn-s" data-aj="nada" onclick="responderAjuste(null)">No guardar</button></div>
+  </div>
+</div>
+
 <div class="overlay" id="m-confirm" role="dialog" aria-modal="true" aria-label="Confirmar eliminación">
   <div class="modal" style="max-width:360px">
     <div class="modal-hd"><div class="modal-title">Confirmar eliminación</div><button class="btn-x" onclick="cm('m-confirm')" aria-label="Cerrar"><i class="fas fa-times"></i></button></div>
@@ -875,17 +902,17 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 </div>
 
 <!-- ?v= debe coincidir con HD_VERSION (arriba), sw.js y js/app.js -->
-<script src="js/datos.js?v=20261224"></script>
+<script src="js/datos.js?v=20261225"></script>
 <!-- Configuración del Firebase real: solo en la app publicada (el sitio de
      prueba no lo incluye; sin él, la app se detiene con un error claro) -->
-<script src="js/config-real.js?v=20261224"></script>
-<script src="js/sesion.js?v=20261224"></script>
-<script src="js/sync.js?v=20261224"></script>
-<script src="js/negocio.js?v=20261224"></script>
-<script src="js/ui.js?v=20261224"></script>
-<script src="js/export.js?v=20261224"></script>
-<script src="js/rescate.js?v=20261224"></script>
-<script src="js/app.js?v=20261224"></script>
+<script src="js/config-real.js?v=20261225"></script>
+<script src="js/sesion.js?v=20261225"></script>
+<script src="js/sync.js?v=20261225"></script>
+<script src="js/negocio.js?v=20261225"></script>
+<script src="js/ui.js?v=20261225"></script>
+<script src="js/export.js?v=20261225"></script>
+<script src="js/rescate.js?v=20261225"></script>
+<script src="js/app.js?v=20261225"></script>
 </body>
 </html>
 

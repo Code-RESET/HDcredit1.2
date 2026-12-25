@@ -5,7 +5,7 @@ persona) pueda retomar el trabajo sin tener que re-explicar todo desde cero.
 **Si estás empezando una sesión nueva: lee este archivo primero, desde la
 última versión de `main`.**
 
-Última actualización: 2026-12-24 (cuentas del Panel, versión 20261224).
+Última actualización: 2026-12-24 (revisión general, versión 20261225).
 
 ## Qué es esto
 
@@ -23,7 +23,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
   quedaba solo en el teléfono y se revertía solo).
 - Cola de cobros offline con transacciones idempotentes + panel de "cobros
   por revisar" para posibles choques entre teléfonos.
-- 134 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
+- 154 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
   cuentas del Panel, rescate de datos y versionado (`npm test` — ver README para el detalle de
   cómo correrlas en un sandbox sin acceso a `cdn.playwright.dev`, hay que
   apuntar `executablePath` al Chromium ya instalado).
@@ -58,7 +58,18 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
     ella. El Reporte de Cartera usa el mismo cálculo.
   - Atrasos y recargos van por cuota (`cuotasVencidas()`), sin suponer que se
     pagó en orden.
-  - Cambiar a mano las quincenas pagadas pregunta si es dinero o corrección.
+- **Revisión general (versión 20261225).** Reglas nuevas:
+  - Al cambiar monto, plazo o quincenas pagadas se pregunta qué fue
+    (`preguntarAjuste()`): renovación, dinero recibido, error o corrección. El
+    AJUSTE guarda `renovacion`; una renovación pone `prestamoTs` al acreditado.
+  - Un REVERSO guarda en `anula` el id del pago que anula.
+  - Los cobros en cola guardan una foto del préstamo; si otro teléfono lo
+    renovó, van a "Cobros por revisar", donde se pueden contar en Cobrado.
+  - No se elimina a un acreditado con cobros en cola o por revisar.
+  - Restaurar un respaldo anterior anula con REVERSO los cobros posteriores
+    cuya cuota queda sin pagar.
+  - `renderC()` y `renderH()` siempre aplican la búsqueda y los filtros.
+  - `sw.js`: tras 4 s sin respuesta usa la copia guardada.
 
 ## Qué falta (pendientes abiertos)
 
@@ -78,7 +89,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
    copiar y pegar a mano en la consola de Firebase. Riesgo: que el repo y
    lo publicado en el proyecto real queden desincronizados sin que nadie
    lo note. *(no iniciado)*
-4. **No hay CI.** Las 134 pruebas existen pero nadie las corre
+4. **No hay CI.** Las 154 pruebas existen pero nadie las corre
    automáticamente en cada cambio. *(no iniciado)*
 5. **La app sigue siendo solo control de cobros, no contabilidad.** No
    registra gastos, retiros ni efectivo en caja — por diseño, no es un
@@ -121,4 +132,4 @@ existen para que no se repita.
 | `js/app.js` | Morosos, helpers de modal/toast, versión de la app, arranque. |
 | `js/config-real.js` | Config real de Firebase (committeada; la protección real son las reglas, no este archivo). |
 | `firestore.rules` | Quién puede leer/escribir — fuente de verdad, pero se publica a mano. |
-| `tests/` | 134 pruebas Playwright (smoke, login, cobros seguros, cuentas). |
+| `tests/` | 154 pruebas Playwright (smoke, login, cobros seguros, cuentas). |
