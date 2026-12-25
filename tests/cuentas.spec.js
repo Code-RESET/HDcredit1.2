@@ -344,3 +344,105 @@ test.describe('M8. señal muy débil', () => {
     } finally { srv.closeAllConnections(); srv.close(); }
   });
 });
+
+/* ───────────── v20261226: ocultar pagados y fechas de inicio 15/30 ───────────── */
+test('P1. los ya pagados no salen en Acreditados ni Reportes, pero se pueden consultar', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  const antes = await page.evaluate(() => {
+    clientes = [C('ACTIVO', { inicio: '2026-12-01' }), C('VIEJO', { inicio: '2026-08-01', pagadas: 6 }), C('VIEJO30', { inicio: '2026-10-01', producto: 'unico_30d', pagadas: 1 })];
+    historial = [H('h1', 'VIEJO', 'PAGO', 5, '2026-12-02', '2026-12-15')];
+    gv('clientes'); return D();
+  });
+  // El dinero no cambia: sigue contando a los tres
+  expect(antes).toMatchObject({ capital: '$15,000', cobrado: '$1,083', ganancia: '$250' });
+  const tabla = page.locator('#tb-c');
+  await expect(tabla.locator('tr')).toHaveCount(1);
+  await expect(tabla).toContainText('ACTIVO');
+  await expect(page.locator('#c-ocultos-txt')).toHaveText('2 ya pagados ocultos');
+  // Buscar a uno viejo avisa que existe
+  await page.fill('#srch-c', 'viejo30');
+  await expect(page.locator('#c-ocultos-txt')).toHaveText('1 ya pagado oculto');
+  await expect(tabla).toContainText('Sin acreditados');
+  await page.fill('#srch-c', '');
+  await page.click('#c-ocultos-btn');
+  await expect(tabla.locator('tr')).toHaveCount(2);
+  await expect(tabla).not.toContainText('ACTIVO');
+  await page.click('#c-ocultos-btn');
+  await expect(tabla.locator('tr')).toHaveCount(1);
+  await page.selectOption('#flt-est', 'todos');
+  await expect(tabla.locator('tr')).toHaveCount(3);
+
+  await page.evaluate(() => gv('reportes'));
+  await expect(page.locator('#rep-stats .sv').first()).toHaveText('3');
+  await expect(page.locator('#tb-rep tr')).toHaveCount(1);
+  await page.click('#rep-ocultos-btn');
+  await expect(page.locator('#tb-rep tr')).toHaveCount(3);
+  // El respaldo y el historial los conservan
+  expect(await page.evaluate(() => [clientes.length, historial.length])).toEqual([3, 1]);
+});
+
+test('P2. al liquidar se oculta; al revertir o renovar vuelve a salir', async ({ page }) => {
+  await abrir(page, '2026-12-24');
+  await page.evaluate(() => { clientes = [C('A', { inicio: '2026-11-30', producto: 'unico_30d' })]; historial = []; gv('clientes'); });
+  await expect(page.locator('#tb-c')).toContainText('$5,750');
+  await page.evaluate(() => registrarCobro('A', 0, 'PAGO'));
+  await expect(page.locator('#tb-c')).toContainText('Sin acreditados');
+  await page.evaluate(() => doReverso('A', 0));
+  await expect(page.locator('#tb-c')).toContainText('$5,750');
+  await page.evaluate(() => registrarCobro('A', 0, 'PAGO'));
+  await editar(page, { 'f-pag': '0', 'f-ini': '2026-12-24' }, 'renovacion');
+  await expect(page.locator('#tb-c')).toContainText('$5,750');
+  expect(await page.evaluate(() => clientes[0].inicio)).toBe('2026-12-24');
+});
+
+test('P3. un préstamo nuevo solo ofrece 15 y 30 (en febrero, su último día) y guarda esa fecha', async ({ page }) => {
+  await abrir(page, '2026-12-25');
+  await page.evaluate(() => { clientes = []; historial = []; openNew(); });
+  await expect(page.locator('#f-ini')).toBeHidden();
+  const dias = page.locator('#f-ini-dia option');
+  await expect(dias).toHaveText(['15', '30']);
+  await expect(page.locator('#f-ini')).toHaveValue('2026-12-15');
+  await expect(page.locator('#f-ini-hint')).toHaveText('Primer pago: 30 de diciembre de 2026');
+  await page.selectOption('#f-producto', 'unico_30d');
+  await expect(page.locator('#f-ini')).toHaveValue('2026-12-30');
+  await expect(page.locator('#f-ini-hint')).toHaveText('Vence: 29 de enero de 2027');
+  await page.selectOption('#f-ini-mes', '2027-02');
+  await expect(dias).toHaveText(['15', '28']);
+  await expect(page.locator('#f-ini')).toHaveValue('2027-02-28');
+  await page.selectOption('#f-ini-mes', '2027-01');
+  await page.selectOption('#f-ini-dia', '15');
+  await page.selectOption('#f-producto', 'quincenal_fijo'); // ya la eligió: no se cambia sola
+  await expect(page.locator('#f-ini')).toHaveValue('2027-01-15');
+  await page.fill('#f-nom', 'NUEVO');
+  await page.selectOption('#f-monto', '5000');
+  await page.selectOption('#f-plazo', '6');
+  await page.click('#btn-save-c');
+  await expect(page.locator('#m-cliente')).not.toHaveClass(/open/);
+  expect(await page.evaluate(() => [clientes[0].inicio, clientes[0].saldo])).toEqual(['2027-01-15', 6498]);
+});
+
+test('P4. editar un préstamo viejo no toca su fecha de inicio aunque no sea 15 ni 30', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(() => { clientes = [C('A', { inicio: '2026-11-07' })]; historial = []; openNew(); cm('m-cliente'); editC('A'); });
+  await expect(page.locator('#f-ini')).toBeVisible();
+  await expect(page.locator('#ini-nuevo')).toBeHidden();
+  await page.fill('#f-notas', 'nota');
+  await page.click('#btn-save-c');
+  expect(await page.evaluate(() => [clientes[0].inicio, clientes[0].notas])).toEqual(['2026-11-07', 'nota']);
+});
+
+test('P5. todos los días de 3 años: propone 15/30 y el primer pago quincenal es el mismo de antes', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  const malos = await page.evaluate(() => {
+    const m = [];
+    for (let i = 0; i < 1096; i++) {
+      const hoy = new Date(2026, 0, 1 + i, 9), iso = fechaLocalISO(hoy);
+      const q = inicioPropuesto('quincenal_fijo', hoy), u = inicioPropuesto('unico_30d', hoy);
+      const valido = d => d.getDate() === 15 || d.getDate() === finQuincena(d.getFullYear(), d.getMonth());
+      if (!valido(q) || !valido(u) || q > hoy || u < soloFecha(hoy)
+        || fechaLocalISO(getQDueDate(fechaLocalISO(q), 0)) !== fechaLocalISO(getQDueDate(iso, 0))) m.push(iso);
+    }
+    return m;
+  });
+  expect(malos).toEqual([]);
+});

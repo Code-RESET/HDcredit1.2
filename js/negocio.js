@@ -302,7 +302,64 @@ function onProductoChange() {
   document.getElementById('fg-plazo').style.display = producto === 'unico_30d' ? 'none' : '';
   document.getElementById('lbl-pq').textContent = producto === 'unico_30d' ? 'Total a Pagar (30 días)' : 'Pago Quincenal';
   document.getElementById('lbl-pag').textContent = producto === 'unico_30d' ? '¿Ya pagado? (0 o 1)' : 'Q ya Pagadas';
+  if (_inicioNuevo && !_inicioTocado) proponerInicio(); else pintarPrimerPago();
   calcPQ();
+}
+
+/* Fecha de inicio de un préstamo NUEVO: solo día 15 o 30 (en febrero, su
+   último día). #f-ini sigue siendo el dato que se guarda; los dos menús solo
+   lo llenan. Al editar se usa el calendario normal, para no mover la fecha de
+   los préstamos que ya existen. */
+const MESES_ATRAS = 12, MESES_ADELANTE = 2;
+let _inicioNuevo = false;  // el formulario abierto es de un acreditado nuevo
+let _inicioTocado = false; // el usuario ya eligió la fecha: no se le cambia
+function modoInicio(nuevo) {
+  _inicioNuevo = nuevo; _inicioTocado = false;
+  document.getElementById('f-ini').hidden = nuevo;
+  document.getElementById('ini-nuevo').hidden = !nuevo;
+  if (!nuevo) return;
+  const hoy = new Date(), meses = [];
+  for (let i = -MESES_ATRAS; i <= MESES_ADELANTE; i++) meses.push(new Date(hoy.getFullYear(), hoy.getMonth() + i, 1));
+  document.getElementById('f-ini-mes').innerHTML = meses.map(d =>
+    `<option value="${fechaLocalISO(d).slice(0, 7)}">${d.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })}</option>`).join('');
+}
+// Fecha propuesta. Quincenal: el último 15/30 que ya pasó (o hoy), que da el
+// mismo primer pago que daba la fecha de hoy. 30 Días: el siguiente 15/30 (u
+// hoy), porque una fecha pasada adelantaría el vencimiento y los recargos.
+function inicioPropuesto(producto, hoy = new Date()) {
+  const y = hoy.getFullYear(), m = hoy.getMonth(), d = hoy.getDate(), fin = finQuincena(y, m);
+  if (d === 15 || d === fin) return soloFecha(hoy);
+  if (producto === 'unico_30d') return nextQBoundary(hoy);
+  if (d > fin) return new Date(y, m, fin);
+  if (d > 15) return new Date(y, m, 15);
+  return new Date(y, m - 1, finQuincena(y, m - 1));
+}
+function proponerInicio() {
+  const f = inicioPropuesto(document.getElementById('f-producto').value);
+  document.getElementById('f-ini-mes').value = fechaLocalISO(f).slice(0, 7);
+  ponerInicio(f.getDate() === 15 ? '15' : 'fin');
+}
+function elegirInicio() {
+  _inicioTocado = true;
+  ponerInicio(document.getElementById('f-ini-dia').value);
+}
+// dia: '15' o 'fin' (30, o el último de febrero). Rehace el menú del día
+// porque el segundo depende del mes elegido.
+function ponerInicio(dia) {
+  const mes = document.getElementById('f-ini-mes').value;
+  const [y, m] = mes.split('-').map(Number);
+  const fin = finQuincena(y, m - 1), sel = document.getElementById('f-ini-dia');
+  sel.innerHTML = `<option value="15">15</option><option value="fin">${fin}</option>`;
+  sel.value = dia;
+  document.getElementById('f-ini').value = `${mes}-${dia === '15' ? '15' : fin}`;
+  pintarPrimerPago();
+}
+// Enseña qué vencimiento resulta de la fecha elegida, antes de guardar
+function pintarPrimerPago() {
+  const ini = document.getElementById('f-ini').value, producto = document.getElementById('f-producto').value;
+  const vence = _inicioNuevo ? getQDueDate(ini, 0, producto) : null;
+  document.getElementById('f-ini-hint').textContent = vence
+    ? `${producto === 'unico_30d' ? 'Vence' : 'Primer pago'}: ${vence.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
 }
 
 // Id del acreditado nuevo: se genera UNA vez al abrir el formulario, así que
@@ -320,8 +377,8 @@ function openNew() {
   document.getElementById('f-monto').value = '';
   document.getElementById('f-plazo').value = '';
   document.getElementById('f-pq').value = '';
-  document.getElementById('f-ini').value = fechaLocalISO();
   document.getElementById('f-pag').value = '0';
+  modoInicio(true);
   onProductoChange();
   om('m-cliente');
 }
@@ -337,6 +394,7 @@ function editC(id) {
   document.getElementById('m-title').textContent = 'Editar Acreditado';
   document.getElementById('f-nom').value = c.nombre;
   document.getElementById('f-producto').value = c.producto || 'quincenal_fijo';
+  modoInicio(false);
   onProductoChange();
   document.getElementById('f-monto').value = c.monto;
   document.getElementById('f-plazo').value = c.nq;

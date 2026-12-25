@@ -331,6 +331,7 @@ async function arrancarConexion(saved){
 // Expose globals
 window.openNew=openNew; window.editC=editC; window.saveC=saveC;
 window.onProductoChange=onProductoChange;
+window.elegirInicio=elegirInicio; window.alternarPagados=alternarPagados; window.alternarPagadosRep=alternarPagadosRep;
 window.calcPQ=calcPQ; window.confirmDel=confirmDel;
 window.registrarCobro=registrarCobro; window.openEC=openEC; window.sendEC=sendEC;
 window.waCliente=waCliente; window.waAll=waAll;
@@ -353,4 +354,4 @@ window.abrirRevision=abrirRevision; window.reintentarRevision=reintentarRevision
 
 init();
 // Al final: si algo falló antes, index.html lo detecta y avisa.
-window.HD_APP_VERSION = '20261225';
+window.HD_APP_VERSION = '20261226';

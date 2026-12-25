@@ -5,7 +5,7 @@ persona) pueda retomar el trabajo sin tener que re-explicar todo desde cero.
 **Si estás empezando una sesión nueva: lee este archivo primero, desde la
 última versión de `main`.**
 
-Última actualización: 2026-12-24 (revisión general, versión 20261225).
+Última actualización: 2026-12-25 (ocultar pagados y fechas 15/30, versión 20261226).
 
 ## Qué es esto
 
@@ -23,7 +23,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
   quedaba solo en el teléfono y se revertía solo).
 - Cola de cobros offline con transacciones idempotentes + panel de "cobros
   por revisar" para posibles choques entre teléfonos.
-- 154 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
+- 159 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
   cuentas del Panel, rescate de datos y versionado (`npm test` — ver README para el detalle de
   cómo correrlas en un sandbox sin acceso a `cdn.playwright.dev`, hay que
   apuntar `executablePath` al Chromium ya instalado).
@@ -70,6 +70,15 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
     cuya cuota queda sin pagar.
   - `renderC()` y `renderH()` siempre aplican la búsqueda y los filtros.
   - `sw.js`: tras 4 s sin respuesta usa la copia guardada.
+- **Ocultar pagados y fechas 15/30 (versión 20261226).**
+  - Los acreditados con saldo $0 no salen por defecto en Acreditados ni en la
+    lista de Reportes. No se borra nada: se ven con "Ver pagados" o el filtro
+    "Ya pagados". Totales, historial, CSV, Excel y respaldo los siguen incluyendo.
+  - En Control de Cobros, quien liquida sigue visible esa quincena (para poder
+    revertir).
+  - Acreditado nuevo: la fecha de inicio solo puede ser 15 o 30 (último día en
+    febrero), de 12 meses atrás a 2 adelante. Propuesta: `inicioPropuesto()` en
+    `js/negocio.js`. Al editar o renovar se conserva el calendario libre.
 
 ## Qué falta (pendientes abiertos)
 
@@ -89,7 +98,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
    copiar y pegar a mano en la consola de Firebase. Riesgo: que el repo y
    lo publicado en el proyecto real queden desincronizados sin que nadie
    lo note. *(no iniciado)*
-4. **No hay CI.** Las 154 pruebas existen pero nadie las corre
+4. **No hay CI.** Las 159 pruebas existen pero nadie las corre
    automáticamente en cada cambio. *(no iniciado)*
 5. **La app sigue siendo solo control de cobros, no contabilidad.** No
    registra gastos, retiros ni efectivo en caja — por diseño, no es un
@@ -132,4 +141,4 @@ existen para que no se repita.
 | `js/app.js` | Morosos, helpers de modal/toast, versión de la app, arranque. |
 | `js/config-real.js` | Config real de Firebase (committeada; la protección real son las reglas, no este archivo). |
 | `firestore.rules` | Quién puede leer/escribir — fuente de verdad, pero se publica a mano. |
-| `tests/` | 154 pruebas Playwright (smoke, login, cobros seguros, cuentas). |
+| `tests/` | 159 pruebas Playwright (smoke, login, cobros seguros, cuentas). |
