@@ -21,12 +21,9 @@ function calcRecargoPorCliente(c) {
   if (!c || !c.inicio || calcAlerta(c) !== 'ATRASADO') return { periodos: [], total: 0 };
   const producto = c.producto || 'quincenal_fijo';
   const porDia = RECARGO_DIA[producto] ?? 50;
-  const elapsed = Math.min(qsElapsed(c.inicio, producto), c.nq);
-  const atrasadas = elapsed - c.pagadas;
-  if (atrasadas <= 0) return { periodos: [], total: 0 };
   const today = new Date();
   const periodos = [];
-  for (let i = c.pagadas; i < elapsed; i++) {
+  for (const i of cuotasVencidas(c)) {
     const dueDate = getQDueDate(c.inicio, i, producto);
     if (!dueDate) continue;
     // Días de calendario desde el vencimiento: el día del vencimiento = 0
@@ -44,7 +41,7 @@ function calcRecargoPorCliente(c) {
 ============================================================ */
 function resumenCliente(c) {
   const elapsed = Math.min(qsElapsed(c.inicio, c.producto), c.nq);
-  const atrasadas = Math.max(0, elapsed - c.pagadas);
+  const atrasadas = cuotasVencidas(c).length;
   const capitalAt = atrasadas * c.pq;
   const faltantes = c.nq - c.pagadas;
   const saldo = faltantes * c.pq;
@@ -75,10 +72,7 @@ function renderMorosos() {
   const nbMor = document.getElementById('nb-mor');
   if (nbMor) { nbMor.textContent = morosos.length; nbMor.style.display = morosos.length ? '' : 'none'; }
 
-  const totalCapital = morosos.reduce((a, c) => {
-    const elapsed = Math.min(qsElapsed(c.inicio||'', c.producto), c.nq||0);
-    return a + Math.max(0, elapsed - (c.pagadas||0)) * (c.pq||0);
-  }, 0);
+  const totalCapital = morosos.reduce((a, c) => a + cuotasVencidas(c).length * (c.pq||0), 0);
   const totalRecargos = morosos.reduce((a, c) => a + calcRecargoPorCliente(c).total, 0);
 
   const elMrCount = document.getElementById('mr-count');
@@ -94,10 +88,10 @@ function renderMorosos() {
     tb1.innerHTML = !morosos.length
       ? '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--muted)">✅ Sin pagos atrasados</td></tr>'
       : morosos.map(c => {
-          const elapsed = Math.min(qsElapsed(c.inicio, c.producto), c.nq);
-          const atrasadas = Math.max(0, elapsed - c.pagadas);
+          const vencidas = cuotasVencidas(c);
+          const atrasadas = vencidas.length;
           const capitalAt = atrasadas * c.pq;
-          const firstDue = c.pagadas < elapsed ? getQDueDate(c.inicio, c.pagadas, c.producto) : null;
+          const firstDue = atrasadas ? getQDueDate(c.inicio, vencidas[0], c.producto) : null;
           const firstDueLbl = firstDue
             ? firstDue.toLocaleDateString('es-MX', {day:'2-digit',month:'short',year:'2-digit'})
             : '—';
@@ -121,8 +115,7 @@ function renderMorosos() {
     tb2.innerHTML = !morosos.length
       ? '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--muted)">✅ Sin recargos</td></tr>'
       : morosos.map(c => {
-          const elapsed = Math.min(qsElapsed(c.inicio, c.producto), c.nq);
-          const atrasadas = Math.max(0, elapsed - c.pagadas);
+          const atrasadas = cuotasVencidas(c).length;
           const capitalAt = atrasadas * c.pq;
           const rec = calcRecargoPorCliente(c);
           const totalCobrar = capitalAt + rec.total;
@@ -215,6 +208,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && clientes.length) {
     syncAlertas();
     renderDash();
+    renderCL();
     renderMorosos();
   }
 });
@@ -245,7 +239,12 @@ window.onerror = (msg, src, line, col, err) => {
 /* ============================================================
    QUINZENA SELECTOR INIT
 ============================================================ */
+let _qselDeQuincena = null; // quincena en la que se llenó el selector
+// Si cambió la quincena con la app abierta, el selector se rehace y pasa a la
+// actual; antes se quedaba en la anterior hasta recargar.
+function actualizarQSel(){ if(_qselDeQuincena && _qselDeQuincena!==curQKey()) initQSel(); }
 function initQSel(){
+  _qselDeQuincena=curQKey();
   const sel=document.getElementById('qsel');
   const qs=getQuincenas(12);
   sel.innerHTML=qs.map(q=>`<option value="${q.key}">${q.label}</option>`).join('');
@@ -352,4 +351,4 @@ window.abrirRevision=abrirRevision; window.reintentarRevision=reintentarRevision
 
 init();
 // Al final: si algo falló antes, index.html lo detecta y avisa.
-window.HD_APP_VERSION = '20261205';
+window.HD_APP_VERSION = '20261224';

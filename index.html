@@ -12,7 +12,7 @@
 <script>
   // Versión de esta página. js/app.js debe declarar la misma: si no coincide,
   // o un script no carga, se avisa en vez de dejar el login en "Cargando…".
-  window.HD_VERSION = '20261205';
+  window.HD_VERSION = '20261224';
   (function () {
     const OPCIONALES = /\/js\/(config-real|firebase-prueba\.local)\.js/;
     let scriptFallido = false;
@@ -603,6 +603,7 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
         </div>
         <div class="pb" style="height:7px"><div class="pf" id="cl-bar" style="width:0%"></div></div>
       </div>
+      <div id="cl-aviso" hidden style="padding:9px 18px;font-size:.78rem;color:var(--warn);border-bottom:1px solid var(--border)"><i class="fas fa-info-circle"></i> Estás viendo una quincena anterior. Lo que cobres hoy se suma al total de la quincena actual.</div>
       <div id="cl-items"></div>
     </div>
   </div>
@@ -874,17 +875,17 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 </div>
 
 <!-- ?v= debe coincidir con HD_VERSION (arriba), sw.js y js/app.js -->
-<script src="js/datos.js?v=20261205"></script>
+<script src="js/datos.js?v=20261224"></script>
 <!-- Configuración del Firebase real: solo en la app publicada (el sitio de
      prueba no lo incluye; sin él, la app se detiene con un error claro) -->
-<script src="js/config-real.js?v=20261205"></script>
-<script src="js/sesion.js?v=20261205"></script>
-<script src="js/sync.js?v=20261205"></script>
-<script src="js/negocio.js?v=20261205"></script>
-<script src="js/ui.js?v=20261205"></script>
-<script src="js/export.js?v=20261205"></script>
-<script src="js/rescate.js?v=20261205"></script>
-<script src="js/app.js?v=20261205"></script>
+<script src="js/config-real.js?v=20261224"></script>
+<script src="js/sesion.js?v=20261224"></script>
+<script src="js/sync.js?v=20261224"></script>
+<script src="js/negocio.js?v=20261224"></script>
+<script src="js/ui.js?v=20261224"></script>
+<script src="js/export.js?v=20261224"></script>
+<script src="js/rescate.js?v=20261224"></script>
+<script src="js/app.js?v=20261224"></script>
 </body>
 </html>
 

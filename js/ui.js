@@ -275,53 +275,30 @@ function renderDash() {
   const capital = clientes.reduce((a,c)=>a+c.monto,0);
   const saldoTotal = clientes.reduce((a,c)=>a+c.saldo,0);
 
-  // Cobro Esperado: un préstamo quincenal siempre debe una cuota por
-  // quincena mientras esté activo, pero uno a 30 días vence UNA sola vez —
-  // solo cuenta aquí si ese vencimiento cae dentro de la quincena actual
-  // (si no, no es "esperado esta quincena", sea que ya venció antes o que
-  // venza después). Aparte se separa cuánto de ese total es de clientes ya
-  // marcados ATRASADO, para no mezclar "lo que deberían pagar todos" con
-  // "lo que es razonable esperar".
-  const rango = rangoQuincenaActual();
-  let qCobro = 0, qCobroMorosos = 0;
-  activos.forEach(c => {
-    const prod = c.producto || 'quincenal_fijo';
-    if (prod === 'unico_30d') {
-      const due = getQDueDate(c.inicio, 0, prod);
-      if (!due) return;
-      const d = soloFecha(due);
-      if (d < rango.inicio || d > rango.fin) return; // no vence esta quincena
-    }
-    qCobro += c.pq;
-    if (calcAlerta(c) === 'ATRASADO') qCobroMorosos += c.pq;
-  });
-
+  // Todo lo de dinero sale de los mismos pagos en pie (ver negocio.js)
+  const vigentes = pagosVigentes();
+  const esperado = cobroEsperado(vigentes);
   const qKey = curQKey();
-  const cobrado = Math.max(0, historial
-    .filter(h=>h.qKey===qKey)
-    .reduce((a,h)=>h.accion==='PAGO' ? a+(h.monto||0) : h.accion==='REVERSO' ? a-(h.monto||0) : a, 0));
+  const cobrado = cobradoEnQuincena(qKey, vigentes);
   // Quincena pasada completa, para comparar visualmente contra la actual
-  const qKeyPrev = getQuincenas(2)[0].key;
-  const cobradoPrev = Math.max(0, historial
-    .filter(h=>h.qKey===qKeyPrev)
-    .reduce((a,h)=>h.accion==='PAGO' ? a+(h.monto||0) : h.accion==='REVERSO' ? a-(h.monto||0) : a, 0));
+  const cobradoPrev = cobradoEnQuincena(getQuincenas(2)[0].key, vigentes);
 
   set('s-total', clientes.length);
   set('s-activos', activos.length);
   set('s-capital', '$'+capital.toLocaleString('es-MX'));
   set('s-morosos', morosos.length);
   set('s-saldo', '$'+saldoTotal.toLocaleString('es-MX'));
-  set('s-qcobro', '$'+qCobro.toLocaleString('es-MX'));
+  set('s-qcobro', '$'+esperado.total.toLocaleString('es-MX'));
   const subMor = document.getElementById('s-qcobro-mor');
   if (subMor) {
-    if (qCobroMorosos > 0) { subMor.textContent = `⚠ $${qCobroMorosos.toLocaleString('es-MX')} de clientes atrasados`; subMor.style.display = ''; }
+    if (esperado.atrasado > 0) { subMor.textContent = `⚠ $${esperado.atrasado.toLocaleString('es-MX')} vencido de quincenas anteriores`; subMor.style.display = ''; }
     else subMor.style.display = 'none';
   }
   set('s-cobrado', '$'+cobrado.toLocaleString('es-MX'));
   set('s-cobrado-prev', '$'+cobradoPrev.toLocaleString('es-MX'));
   // Ganancia real de la quincena actual: solo el interés de lo cobrado,
   // sin el capital que regresa (ver gananciaQuincena en negocio.js).
-  const gan = gananciaQuincena(qKey);
+  const gan = gananciaQuincena(qKey, vigentes);
   set('s-ganancia', '$'+gan.total.toLocaleString('es-MX'));
   const subGan = document.getElementById('s-ganancia-sub');
   if (subGan) {
@@ -345,20 +322,25 @@ function renderDash() {
     </div>`).join('')
     : '<p style="color:var(--muted);font-size:.84rem;text-align:center;padding:18px">✅ Sin morosos</p>';
 
-  // Próximos
-  const prox = clientes.filter(c=>c.saldo>0&&(c.nq-c.pagadas)<=2).sort((a,b)=>a.pagadas-b.pagadas);
+  // Próximos a Vencer: préstamos cuyo ÚLTIMO pago vence de hoy a 15 días.
+  // Los que ya se pasaron de fecha salen en Morosos.
+  const hoy = soloFecha(new Date()), limite = new Date(hoy); limite.setDate(limite.getDate() + 15);
+  const prox = clientes.filter(c => c.saldo > 0 && c.inicio && c.nq)
+    .map(c => ({ c, vence: soloFecha(getQDueDate(c.inicio, c.nq - 1, c.producto)) }))
+    .filter(x => x.vence >= hoy && x.vence <= limite)
+    .sort((a, b) => a.vence - b.vence);
   const pl = document.getElementById('d-prox');
-  pl.innerHTML = prox.length ? prox.slice(0,5).map(c=>`
+  pl.innerHTML = prox.length ? prox.slice(0,5).map(({c, vence})=>`
     <div class="mi">
       <div class="mav" style="background:rgba(255,184,0,.14);border-color:rgba(255,184,0,.3);color:var(--warn)">${esc((c.nombre||'?')[0])}</div>
-      <div><div class="mn">${esc(c.nombre||'—')}</div><div style="font-size:.73rem;color:var(--warn);font-family:'DM Mono',monospace">${(c.nq||0)-(c.pagadas||0)}Q restantes</div></div>
-      <span class="badge by" style="margin-left:auto">${(c.nq||0)-(c.pagadas||0)}Q</span>
-    </div>`).join('')
-    : '<p style="color:var(--muted);font-size:.84rem;text-align:center;padding:18px">Sin vencimientos próximos</p>';
+      <div><div class="mn">${esc(c.nombre||'—')}</div><div style="font-size:.73rem;color:var(--warn);font-family:'DM Mono',monospace">Vence ${vence.toLocaleDateString('es-MX',{day:'2-digit',month:'short'})} · debe $${(c.saldo||0).toLocaleString('es-MX')}</div></div>
+      <span class="badge by" style="margin-left:auto">${c.producto==='unico_30d' ? '30 días' : `${(c.nq||0)-(c.pagadas||0)}Q`}</span>
+    </div>`).join('') + (prox.length > 5 ? `<p style="color:var(--muted);font-size:.76rem;text-align:center;padding:8px">y ${prox.length - 5} más</p>` : '')
+    : '<p style="color:var(--muted);font-size:.84rem;text-align:center;padding:18px">Sin vencimientos en los próximos 15 días</p>';
 
   // Mini chart
   const qs = getQuincenas(6);
-  const vals = qs.map(q => Math.max(0, historial.filter(h=>h.qKey===q.key).reduce((a,h)=>h.accion==='PAGO' ? a+(h.monto||0) : h.accion==='REVERSO' ? a-(h.monto||0) : a, 0)));
+  const vals = qs.map(q => cobradoEnQuincena(q.key, vigentes));
   const mx = Math.max(...vals, 1);
   document.getElementById('d-chart').innerHTML = qs.map((q,i)=>`
     <div class="bc">
@@ -556,13 +538,19 @@ async function undoLastPago() {
    RENDER CHECKLIST
 ============================================================ */
 function renderCL() {
+  actualizarQSel();
   const qKey = document.getElementById('qsel').value;
+  const aviso = document.getElementById('cl-aviso');
+  if (aviso) aviso.hidden = qKey === curQKey();
+  // Acreditados con algún pago EN PIE en la quincena elegida (si pagó dos y se
+  // revierte uno, sigue contando como cobrado)
+  const pagaron = new Set(pagosVigentes().filter(h => h.qKey === qKey).map(h => h.clienteId));
   // Calcular isPaid por adelantado para poder ordenar
   const activos = clientes
     // El checklist está organizado por quincena — el préstamo a 30 días no
     // pertenece a ninguna en particular, se cobra desde Acreditados/Morosos
-    .filter(c => (c.saldo > 0 || c.pagadas < c.nq) && (c.producto||'quincenal_fijo') !== 'unico_30d')
-    .map(c => ({...c, _isPaid: (() => { const h = historial.find(e => e.clienteId===c.id && e.qKey===qKey); return h?.accion === 'PAGO'; })() }))
+    .filter(c => (c.saldo > 0 || c.pagadas < c.nq || pagaron.has(c.id)) && (c.producto||'quincenal_fijo') !== 'unico_30d')
+    .map(c => ({...c, _isPaid: pagaron.has(c.id) }))
     .sort((a, b) => {
       if (a._isPaid === b._isPaid) return 0;
       return a._isPaid ? 1 : -1; // pagados van al final
@@ -584,13 +572,14 @@ function renderCL() {
       <div>
         <div class="cname">${esc(c.nombre||'—')}</div>
         ${esNuevo ? `<span class="badge bnn" style="font-size:.62rem;padding:1px 7px;margin-bottom:1px;display:inline-flex;align-items:center"><i class="fas fa-certificate" style="font-size:.55rem;margin-right:3px"></i>Cliente Nuevo</span>` : ''}
-        <div style="font-size:.7rem;margin-top:2px">${isPaid?'<span style="color:var(--accent);font-weight:700">✓ Cobrado esta quincena</span>':`<span style="color:var(--muted)">${c.pagadas||0}/${c.nq}Q · ${c.nq-(c.pagadas||0)} restantes</span>`}</div>
+        <div style="font-size:.7rem;margin-top:2px">${isPaid?`<span style="color:var(--accent);font-weight:700">${c.saldo > 0 ? '✓ Cobrado esta quincena' : '✓ Liquidado esta quincena'}</span>`:`<span style="color:var(--muted)">${c.pagadas||0}/${c.nq}Q · ${c.nq-(c.pagadas||0)} restantes</span>`}</div>
       </div>
       <div class="cdet">$${(c.saldo||0).toLocaleString('es-MX')}<br><span style="font-size:.68rem;color:var(--muted)">saldo</span></div>
       <div class="camt">$${(c.pq||0).toLocaleString('es-MX')}</div>
       <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
         ${isPaid
-          ?`<button class="pb2 ck" onclick="openReverso('${c.id}')" title="Cobrado · clic para retroceder pago"><i class="fas fa-check"></i></button>`
+          ?`<button class="pb2 ck" onclick="openReverso('${c.id}')" title="Cobrado · clic para retroceder pago"><i class="fas fa-check"></i></button>${c.saldo > 0
+              ? `<button class="pb2 otro" data-pago="${c.id}_${nextQIdx}" ${cobroEnCurso(c.id) ? 'disabled' : `onclick="initPago('${c.id}',${nextQIdx})"`} title="Cobrar otra quincena (Q${nextQIdx+1}) · toca 2 veces" style="width:30px;height:30px;font-size:.72rem;color:var(--accent)">+1</button>` : ''}`
           :cobroEnCurso(c.id)
             ?`<button class="pb2 ${cls}" data-pago="${c.id}_${nextQIdx}" disabled title="Procesando…"><i class="fas fa-spinner fa-spin"></i></button>`
             :`<button class="pb2 ${cls}" data-pago="${c.id}_${nextQIdx}" onclick="initPago('${c.id}',${nextQIdx})" title="Toca 2 veces para cobrar"><i class="${ico}"></i></button>`}
