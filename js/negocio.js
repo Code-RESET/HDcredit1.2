@@ -93,7 +93,12 @@ function esRenovacion(h) {
 }
 // vigentes: PAGOs que siguen en pie (no revertidos), del más viejo al más
 // nuevo. reversibles: los vigentes que pertenecen al préstamo ACTUAL.
-function pagosVigentes(lista = historial) { return conciliarPagos(lista).vigentes; }
+// Cada uno sale con qCobro: la quincena en la que cuenta (ver quincenaDeCuota).
+function pagosVigentes(lista = historial) {
+  const { vigentes, reversibles } = conciliarPagos(lista);
+  const actuales = new Set(reversibles), porId = new Map(clientes.map(c => [c.id, c]));
+  return vigentes.map(h => ({ ...h, qCobro: quincenaDeCuota(h, actuales.has(h) ? porId.get(h.clienteId) : null) }));
+}
 function conciliarPagos(lista) {
   const ms = h => { const t = Date.parse(h.ts); return Number.isNaN(t) ? 0 : t; };
   // historial viene del más nuevo al más viejo: se invierte antes de ordenar
@@ -128,14 +133,38 @@ function conciliarPagos(lista) {
 function pagoVigenteDe(cid, qIdx) {
   return conciliarPagos(historial.filter(h => h && h.clienteId === cid)).reversibles.filter(h => h.qIndex === qIdx).pop() || null;
 }
-// Quincena en la que se REGISTRÓ el cobro. La etiqueta h.qKey es solo la
-// quincena elegida en el Checklist: no dice cuándo entró el dinero.
-function qKeyDeCobro(h) {
+// Quincena en la que CUENTA un cobro: la del vencimiento de su cuota, aunque se
+// registre después (decisión de Angel, 2026-12-25). Los cobros nuevos guardan
+// `vence`; en los viejos se calcula con el préstamo (c), salvo que el pago sea
+// de un préstamo ya renovado o eliminado (c = null): ahí queda la quincena que
+// se eligió al cobrar y, si tampoco hay, la del registro.
+function quincenaDeCuota(h, c) {
+  const vence = fechaVenceDe(h, c);
+  return vence ? qKeyDeFecha(vence) : (h.qKey || qKeyDeRegistro(h));
+}
+function fechaVenceDe(h, c) {
+  if (h.vence) return new Date(h.vence + 'T12:00:00');
+  return c && Number.isInteger(h.qIndex) ? getQDueDate(c.inicio, h.qIndex, c.producto) : null;
+}
+// Quincena en la que se registró el cobro (cuándo entró el dinero)
+function qKeyDeRegistro(h) {
   const d = new Date(h.ts);
   return h.ts && !Number.isNaN(d.getTime()) ? qKeyDeFecha(d) : h.qKey;
 }
+// Lo registrado en las fechas de una quincena, venza cuando venza: es lo que se
+// compara con el banco. atrasos/adelantos: la parte que cuenta en otra quincena.
+function registradoEnQuincena(qKey, vigentes = pagosVigentes()) {
+  let total = 0, atrasos = 0, adelantos = 0;
+  vigentes.forEach(h => {
+    if (qKeyDeRegistro(h) !== qKey) return;
+    total += h.monto || 0;
+    if (h.qCobro < qKey) atrasos += h.monto || 0;
+    else if (h.qCobro > qKey) adelantos += h.monto || 0;
+  });
+  return { total, atrasos, adelantos };
+}
 function cobradoEnQuincena(qKey, vigentes = pagosVigentes()) {
-  return vigentes.reduce((a, h) => qKeyDeCobro(h) === qKey ? a + (h.monto || 0) : a, 0);
+  return vigentes.reduce((a, h) => h.qCobro === qKey ? a + (h.monto || 0) : a, 0);
 }
 
 // Parte de un pago que es capital de regreso (reparto lineal; en 30 Días es
@@ -160,7 +189,7 @@ function gananciaQuincena(qKey, vigentes = pagosVigentes()) {
   const porId = new Map(clientes.map(c => [c.id, c]));
   let total = 0, sinDatos = 0;
   vigentes.forEach(h => {
-    if (qKeyDeCobro(h) !== qKey) return;
+    if (h.qCobro !== qKey) return;
     const capital = capitalDePago(h, porId.get(h.clienteId));
     if (capital === null) sinDatos++; else total += (h.monto || 0) - capital;
   });
@@ -187,21 +216,17 @@ function cuotasVencidas(c) {
   const limite = Math.min(qsElapsed(c.inicio, c.producto), c.nq);
   return pagosDe(c).map((pagada, i) => (!pagada && i < limite) ? i : -1).filter(i => i >= 0);
 }
-// Cobro Esperado = cuotas que vencen a más tardar al cierre de esta quincena
-// y siguen sin pagar + las de ese grupo que ya se cobraron en la quincena.
-// Así, cobrar mueve dinero de "falta" a "cobrado" sin cambiar el total.
-// atrasado: la parte sin pagar que venció ANTES de esta quincena.
+// Cobro Esperado = SOLO las cuotas que vencen en esta quincena, pagadas o no
+// (decisión de Angel, 2026-12-25). Así, Cobro Esperado − Cobrado = lo que falta
+// de la quincena. Ningún total del Panel incluye recargos.
+// atrasado: lo que venció ANTES y sigue sin pagar; va aparte, no se suma.
 function cobroEsperado(vigentes = pagosVigentes()) {
   const { inicio, fin } = rangoQuincenaActual(), qKey = curQKey();
-  const porId = new Map(clientes.map(c => [c.id, c]));
   let total = 0, atrasado = 0;
   const conPago = new Set();
   vigentes.forEach(h => {
-    if (qKeyDeCobro(h) !== qKey) return;
+    if (h.qCobro !== qKey) return;
     conPago.add(h.clienteId);
-    const c = porId.get(h.clienteId);
-    const vence = h.vence ? new Date(h.vence + 'T12:00:00') : (c ? getQDueDate(c.inicio, h.qIndex || 0, c.producto) : null);
-    if (vence && soloFecha(vence) > fin) return; // pago adelantado: no se esperaba aún
     total += h.monto || 0;
   });
   clientes.forEach(c => {
@@ -214,8 +239,8 @@ function cobroEsperado(vigentes = pagosVigentes()) {
       if (pagada) return;
       const vence = soloFecha(getQDueDate(c.inicio, i, c.producto));
       if (vence > fin) return;
-      total += c.pq || 0;
       if (vence < inicio) atrasado += c.pq || 0;
+      else total += c.pq || 0;
     });
   });
   return { total, atrasado };
@@ -453,7 +478,7 @@ function preguntarAjuste(base, nuevo, pagadasRenovacion) {
   const $ = n => '$' + n.toLocaleString('es-MX');
   const ops = [];
   if (base.pagadas > 0 && (dif < 0 || !mismo)) ops.push(['renovacion', 'Es un préstamo nuevo (renovación)', `Lo cobrado del préstamo anterior se conserva. El nuevo empieza con ${pagadasRenovacion} pagadas.`]);
-  if (dif > 0) ops.push(['dinero', `Recibí hoy ese dinero (${$(dif * nuevo.pq)})`, 'Se suma a Cobrado de esta quincena.']);
+  if (dif > 0) ops.push(['dinero', `Recibí hoy ese dinero (${$(dif * nuevo.pq)})`, 'Se suma a Cobrado, en la quincena en que vencía cada pago.']);
   if (dif < 0) ops.push(['error', 'Esos pagos se anotaron por error', 'Se restan de Cobrado.']);
   if (dif > 0 || !mismo) ops.push(['correccion', 'Solo corregir los datos', 'Cobrado no cambia.']);
   // Sin pagos antes ni ahora no hay dinero en duda
@@ -604,12 +629,18 @@ function confirmDel(id) {
 }
 
 // Elimina el acreditado pero CONSERVA su historial: ese dinero sí entró. A
-// los pagos viejos que no guardaban su capital se les anota antes de borrar,
-// porque después ya no habría de dónde calcular la ganancia.
-function capitalesPorAnotar(movs, c) {
-  return movs.filter(h => h.accion === 'PAGO' && !Number.isFinite(h.capital))
-    .map(h => ({ id: h.id, capital: capitalDePago(h, c, movs) }))
-    .filter(x => x.id && x.capital !== null);
+// los pagos viejos que no guardaban su capital ni su vencimiento se les anota
+// antes de borrar, porque después ya no habría de dónde calcularlos.
+function datosPorAnotar(movs, c) {
+  const actuales = new Set(conciliarPagos(movs).reversibles);
+  return movs.filter(h => h.accion === 'PAGO' && h.id).map(h => {
+    const datos = {};
+    const capital = Number.isFinite(h.capital) ? null : capitalDePago(h, c, movs);
+    const vence = h.vence || !actuales.has(h) ? null : fechaVenceDe(h, c);
+    if (capital !== null) datos.capital = capital;
+    if (vence) datos.vence = fechaLocalISO(vence);
+    return { id: h.id, datos };
+  }).filter(x => Object.keys(x.datos).length);
 }
 // Un cobro que solo está en este teléfono se perdería al borrar al acreditado
 function motivoNoEliminar(id) {
@@ -626,8 +657,8 @@ async function delC(id) {
     try {
       const snap = await conTiempoLimite(HIST().where('clienteId', '==', id).get(), 15000, 'La nube no respondió');
       const batch = DB.batch();
-      capitalesPorAnotar(snap.docs.map(d => ({ ...d.data(), id: d.id })), c)
-        .forEach(x => batch.set(HIST().doc(x.id), { capital: x.capital }, { merge: true }));
+      datosPorAnotar(snap.docs.map(d => ({ ...d.data(), id: d.id })), c)
+        .forEach(x => batch.set(HIST().doc(x.id), x.datos, { merge: true }));
       batch.delete(CLI().doc(id));
       await conTiempoLimite(batch.commit(), 15000, 'La nube no confirmó; si vuelve la señal puede completarse solo'); // todo o nada
     } catch(e) {
@@ -636,8 +667,8 @@ async function delC(id) {
       return;
     }
   } else {
-    const caps = new Map(capitalesPorAnotar(historial.filter(h => h.clienteId === id), c).map(x => [x.id, x.capital]));
-    historial = historial.map(h => caps.has(h.id) ? { ...h, capital: caps.get(h.id) } : h);
+    const datos = new Map(datosPorAnotar(historial.filter(h => h.clienteId === id), c).map(x => [x.id, x.datos]));
+    historial = historial.map(h => datos.has(h.id) ? { ...h, ...datos.get(h.id) } : h);
     clientes = clientes.filter(x=>x.id!==id);
     saveLocal(); refresh();
   }

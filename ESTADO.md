@@ -5,7 +5,7 @@ persona) pueda retomar el trabajo sin tener que re-explicar todo desde cero.
 **Si estás empezando una sesión nueva: lee este archivo primero, desde la
 última versión de `main`.**
 
-Última actualización: 2026-12-25 (ocultar pagados y fechas 15/30, versión 20261226).
+Última actualización: 2026-12-25 (cobros por quincena de vencimiento, versión 20261227).
 
 ## Qué es esto
 
@@ -23,7 +23,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
   quedaba solo en el teléfono y se revertía solo).
 - Cola de cobros offline con transacciones idempotentes + panel de "cobros
   por revisar" para posibles choques entre teléfonos.
-- 159 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
+- 161 pruebas automatizadas (Playwright) cubriendo login, cola de cobros,
   cuentas del Panel, rescate de datos y versionado (`npm test` — ver README para el detalle de
   cómo correrlas en un sandbox sin acceso a `cdn.playwright.dev`, hay que
   apuntar `executablePath` al Chromium ya instalado).
@@ -47,8 +47,8 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
 
 - **Cuentas del Panel (versión 20261224).** Reglas que valen ahora:
   - Cobrado, Ganancia y la gráfica salen de `pagosVigentes()` (`js/negocio.js`):
-    pagos no revertidos, por la **fecha en que se registraron** (`ts`).
-    `qKey` es solo la quincena elegida en el Checklist; no se usa para sumar.
+    pagos no revertidos. Desde la 20261227 cuentan en la quincena en que
+    **vencía la cuota** (ver abajo), no por fecha de registro.
   - Un REVERSO anula a su PAGO en la quincena original.
   - Cada PAGO nuevo guarda `capital` y `vence`. En los viejos, el capital se
     deduce del préstamo (o del "antes" del primer AJUSTE posterior).
@@ -80,6 +80,14 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
     febrero), de 12 meses atrás a 2 adelante. Propuesta: `inicioPropuesto()` en
     `js/negocio.js`. Al editar o renovar se conserva el calendario libre.
 
+- **Cobros por quincena de vencimiento (versión 20261227, decisión de Angel).**
+  - Cada pago cuenta en la quincena en que vencía su cuota (`qCobro`, ver
+    `quincenaDeCuota()`), aunque se registre después. El Checklist usa lo mismo.
+  - Cobro Esperado suma solo las cuotas de la quincena. Los atrasos salen
+    aparte, sin sumarse. Ningún total del Panel lleva recargos.
+  - "Registrado del 16 al 31/12" (`registradoEnQuincena()`) suma por fecha de
+    registro: es la cifra para comparar con el banco.
+
 ## Qué falta (pendientes abiertos)
 
 1. **Recargos por atraso cobrados en efectivo no se cuentan en ningún
@@ -98,7 +106,7 @@ Firebase/Firestore o funciona solo local. Sin build, sin framework.
    copiar y pegar a mano en la consola de Firebase. Riesgo: que el repo y
    lo publicado en el proyecto real queden desincronizados sin que nadie
    lo note. *(no iniciado)*
-4. **No hay CI.** Las 159 pruebas existen pero nadie las corre
+4. **No hay CI.** Las 161 pruebas existen pero nadie las corre
    automáticamente en cada cambio. *(no iniciado)*
 5. **La app sigue siendo solo control de cobros, no contabilidad.** No
    registra gastos, retiros ni efectivo en caja — por diseño, no es un
@@ -141,4 +149,4 @@ existen para que no se repita.
 | `js/app.js` | Morosos, helpers de modal/toast, versión de la app, arranque. |
 | `js/config-real.js` | Config real de Firebase (committeada; la protección real son las reglas, no este archivo). |
 | `firestore.rules` | Quién puede leer/escribir — fuente de verdad, pero se publica a mano. |
-| `tests/` | 159 pruebas Playwright (smoke, login, cobros seguros, cuentas). |
+| `tests/` | 161 pruebas Playwright (smoke, login, cobros seguros, cuentas). |
