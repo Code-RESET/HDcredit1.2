@@ -143,6 +143,13 @@ function CLI() { return DB.collection('usuarios').doc(CURRENT_UID).collection('c
 function HIST() { return DB.collection('usuarios').doc(CURRENT_UID).collection('historial'); }
 
 function setSyncLbl(estado) {
+  // En el celular el menú está cerrado: el estado se ve también en una pastilla
+  const pill = document.getElementById('sync-pill');
+  if (pill) {
+    const t = { local: '🟡 Sin internet', pendiente: '🟡 Subiendo…', error: '🔴 Desconectado' }[estado];
+    pill.hidden = !t;
+    pill.textContent = t || '';
+  }
   const el = document.getElementById('sync-lbl');
   if (!el) return;
   if (estado === 'sin-sync') { el.textContent = '🔴 SIN SINCRONIZAR — solo en este teléfono'; el.style.color = 'var(--danger)'; }

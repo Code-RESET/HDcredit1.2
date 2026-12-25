@@ -30,6 +30,10 @@ function firestoreFalsoInit() {
         collection: n => colRef(path + '/' + n),
         get: async () => snapDoc(path),
         set: (data, opts) => commitOps([{ tipo: 'set', path, data, merge: !!(opts && opts.merge) }]),
+        update: data => {
+          if (!store.has(path)) { const e = new Error('no existe (simulado)'); e.code = 'not-found'; return Promise.reject(e); }
+          return commitOps([{ tipo: 'set', path, data, merge: true }]);
+        },
         delete: () => commitOps([{ tipo: 'delete', path }]),
       };
     }
@@ -378,6 +382,7 @@ test.describe('A2. editar no borra cobros de otro teléfono', () => {
     await abrirYCambiar(page, { '#f-pag': '3' });
     await page.evaluate((K) => { const d = window.__fs.store.get(K); d.pagos[0] = true; d.pagadas = 1; window.__fs.store.set(K, d); }, K);
     await page.click('#btn-save-c');
+    await page.click('[data-aj="correccion"]');
     await expect(page.locator('#toasts')).toContainText('Otro teléfono registró un cobro');
     const r = await page.evaluate((K) => ({ d: window.__fs.store.get(K), commits: window.__fs.log.commits.length }), K);
     expect(r.d.pagadas).toBe(1);
@@ -388,6 +393,7 @@ test.describe('A2. editar no borra cobros de otro teléfono', () => {
     await modoFirebaseFalso(page, { online: true, cliente: CLIENTE });
     await abrirYCambiar(page, { '#f-pag': '2' });
     await page.click('#btn-save-c');
+    await page.click('[data-aj="correccion"]');
     await expect(page.locator('#m-cliente')).not.toHaveClass(/open/);
     const r = await page.evaluate((K) => ({ d: window.__fs.store.get(K),
       aj: [...window.__fs.store.entries()].filter(([k, v]) => k.includes('/historial/') && v.accion === 'AJUSTE').map(([, v]) => v) }), K);
@@ -1003,5 +1009,95 @@ test.describe('MEDIO 3: la cola no se adelanta al rescate', () => {
       p0: window.__fs.store.get(K).pagos[0], hist: window.__fs.store.has('usuarios/compartido/historial/h_q1'),
       cola: leerCola().length, rev: leerRevision().map(x => x.log.id) }), NUBE + 'clientes/c_prueba_1');
     expect(r).toEqual({ p0: false, hist: false, cola: 0, rev: ['h_q1'] }); // no se subió y quedó por revisar
+  });
+});
+
+/* ───────────── Revisión general (v20261225): nube y varios teléfonos ───────────── */
+test.describe('Revisión general: nube', () => {
+  const K = 'usuarios/compartido/clientes/c_prueba_1';
+  const cobrado = page => page.evaluate(() => { renderDash(); return document.getElementById('s-cobrado').textContent; });
+  const volverLaRed = page => page.evaluate(async () => { window.__online = true; return procesarColaCobros(); });
+  const sinRed = async page => {
+    await modoFirebaseFalso(page, { online: false, cliente: CLIENTE });
+    await page.evaluate(() => registrarCobro('c_prueba_1', 0, 'PAGO'));
+  };
+
+  test('H3. el respaldo incluye los cobros en cola y un respaldo viejo los recupera al restaurar', async ({ page }) => {
+    await sinRed(page);
+    const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => doExportJSON())]);
+    const p = JSON.parse(require('fs').readFileSync(await d.path(), 'utf8'));
+    expect(p.historial.map(h => h.accion)).toEqual(['PAGO']);
+    const n = await page.evaluate(p => prepararRestauracion({ ...p, historial: [] }).hist.length, p);
+    expect(n).toBe(1);
+  });
+
+  test('H4/M3. no deja eliminar con cobros en cola ni sin internet', async ({ page }) => {
+    await sinRed(page);
+    await page.evaluate(() => confirmDel('c_prueba_1'));
+    await expect(page.locator('#toasts')).toContainText('sin subir');
+    await page.evaluate(() => { localStorage.removeItem('hd_cola_cobros'); return delC('c_prueba_1'); });
+    await expect(page.locator('#toasts')).toContainText('Eliminar necesita internet');
+    expect(await page.evaluate(K => window.__fs.store.has(K), K)).toBe(true);
+  });
+
+  test('H5. un cobro en cola no cae en el préstamo renovado por otro teléfono; se puede contar en Cobrado', async ({ page }) => {
+    await sinRed(page);
+    await page.evaluate(K => { // renovado con el MISMO monto y plazo
+      const d = window.__fs.store.get(K); window.__fs.store.set(K, { ...d, inicio: '2026-12-01', prestamoTs: '2026-12-01T10:00:00.000Z' });
+    }, K);
+    expect(await volverLaRed(page)).toMatchObject({ subidos: 0 });
+    expect(await page.evaluate(K => window.__fs.store.get(K).pagadas, K)).toBe(0);
+    await page.evaluate(async K => { clientes = [{ ...window.__fs.store.get(K), id: 'c_prueba_1' }]; historial = []; abrirRevision(); }, K);
+    await page.click('#revq-body >> text=contar en Cobrado');
+    await expect(page.locator('#revq-body')).toContainText('No hay cobros por revisar');
+    expect(await cobrado(page)).toBe('$1,083');
+    expect(await page.evaluate(K => window.__fs.store.get(K).pagadas, K)).toBe(0);
+  });
+
+  test('H6. la cola espera a que suban las escrituras pendientes del SDK', async ({ page }) => {
+    await sinRed(page);
+    const r = await page.evaluate(async K => {
+      const c = window.__fs.store.get(K); window.__fs.store.delete(K); // el alta aún no sube
+      window.__fs.DBf.waitForPendingWrites = async () => { window.__fs.store.set(K, c); };
+      window.__online = true; const x = await procesarColaCobros();
+      return { x, pagadas: window.__fs.store.get(K).pagadas, rev: leerRevision().length };
+    }, K);
+    expect(r).toMatchObject({ x: { subidos: 1 }, pagadas: 1, rev: 0 });
+  });
+
+  test('H7. restaurar un respaldo anterior anula los cobros que ya no tienen cuota pagada', async ({ page }) => {
+    await modoFirebaseFalso(page, { online: true, cliente: CLIENTE });
+    await page.evaluate(() => registrarCobro('c_prueba_1', 0, 'PAGO'));
+    await page.evaluate(c => prepararRestauracion({ clientes: [c], historial: [] }), CLIENTE);
+    await expect(page.locator('#rest-msg')).toContainText('1 cobro(s) posteriores');
+    await page.click('#rest-ok');
+    await expect(page.locator('#m-restaurar')).not.toHaveClass(/open/);
+    const r = await page.evaluate(async () => {
+      const leer = async () => { historial = (await HIST().get()).docs.map(d => d.data()); return cobradoEnQuincena(curQKey()); };
+      const antes = await leer();
+      clientes = (await CLI().get()).docs.map(d => ({ ...d.data(), id: d.id }));
+      await registrarCobro('c_prueba_1', 0, 'PAGO');
+      return [antes, await leer()];
+    });
+    expect(r).toEqual([0, 1083]);
+  });
+
+  test('M1. tras cobrar sin red, Acreditados muestra el saldo nuevo', async ({ page }) => {
+    await sinRed(page);
+    await expect(page.locator('#tb-c')).toContainText('1/6');
+  });
+
+  test('M4. un cobro que dependía de otro fallido se puede reintentar', async ({ page }) => {
+    await page.evaluate(() => { moverARevision({ cid: 'x', qIdx: 1, accion: 'PAGO', log: { id: 'h_dep', nombre: 'X' } }, 'revision', 'Depende de un movimiento anterior'); abrirRevision(); });
+    await expect(page.locator('[data-revq="h_dep"]')).toContainText('Reintentar');
+  });
+
+  test('L5. editar a un acreditado ya eliminado en otro teléfono avisa y no crea un registro fantasma', async ({ page }) => {
+    await modoFirebaseFalso(page, { online: true, cliente: CLIENTE });
+    await page.evaluate(K => { window.__fs.store.delete(K); editC('c_prueba_1'); }, K);
+    await page.fill('#f-nom', 'OTRO');
+    await page.click('#btn-save-c');
+    await expect(page.locator('#toasts')).toContainText('ya fue eliminado');
+    expect(await page.evaluate(K => window.__fs.store.has(K), K)).toBe(false);
   });
 });

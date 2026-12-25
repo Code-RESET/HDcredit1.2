@@ -5,7 +5,10 @@ function doExport() {
   const rows = [['#','Nombre','Producto','Monto','Pago Q','Plazo','Q Pagadas','Saldo','Estado'],
     ...clientes.map((c,i)=>[i+1,c.nombre,c.producto==='unico_30d'?'Préstamo 30 Días':'Quincenal',c.monto,c.pq,plazoLabel(c),c.pagadas,c.saldo,
       c.saldo===0?'Liquidado':calcAlerta(c)||'Al corriente'])];
-  const csv = rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+  // ' antes de = + - @: Excel ejecutaría como fórmula un nombre así.
+  // \ufeff: sin esa marca, Excel en Windows muestra mal los acentos.
+  const celda = v => { const s = String(v ?? ''); return typeof v === 'string' && /^[=+\-@\t\r]/.test(s) ? "'" + s : s; };
+  const csv = '\ufeff' + rows.map(r=>r.map(v=>`"${celda(v).replace(/"/g,'""')}"`).join(',')).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
   a.download = 'HDCredit_' + fechaLocalISO() + '.csv';
@@ -60,13 +63,13 @@ async function _generateXLSX() {
   // Hoja 2: Historial
   if (historialCompleto.length) {
     const ws2 = XLSX.utils.aoa_to_sheet([
-      ['Acreditado','Monto','Quincena','Fecha','Hora','Tipo'],
+      ['Acreditado','Monto','Quincena','Fecha','Hora','Tipo','Detalle'],
       ...historialCompleto.map(h => [
         h.nombre || '', h.monto || 0, h.qKey || '',
-        h.fecha || '', h.hora || '', h.accion || ''
+        h.fecha || '', h.hora || '', h.accion || '', h.detalle || ''
       ])
     ]);
-    ws2['!cols'] = [{wch:22},{wch:10},{wch:14},{wch:14},{wch:12},{wch:10}];
+    ws2['!cols'] = [{wch:22},{wch:10},{wch:14},{wch:14},{wch:12},{wch:10},{wch:60}];
     XLSX.utils.book_append_sheet(wb, ws2, 'Historial');
   }
 
@@ -189,6 +192,14 @@ function _generarReporteCartera() {
   toast('Reporte de Cartera descargado ✅', 'ok');
 }
 
+// Movimientos que solo están en la cola de este teléfono: los acreditados del
+// respaldo ya los traen aplicados, así que el historial también debe traerlos.
+function conMovimientosDeCola(hist, cola) {
+  const ids = new Set(hist.map(h => h.id));
+  const faltan = cola.map(it => it && it.log).filter(h => h && h.id && !ids.has(h.id));
+  return [...faltan.reverse(), ...hist];
+}
+
 async function doExportJSON() {
   if (!clientes.length) { toast('No hay datos para exportar', 'err'); return; }
   // Igual que en el Excel: el respaldo debe incluir TODO el historial, no
@@ -201,7 +212,7 @@ async function doExportJSON() {
   }
   // Incluye también los cobros que solo existen en este teléfono: en cola
   // (sin subir) y por revisar (rechazados o posible cobro doble)
-  const payload = { clientes, historial: historialCompleto, colaPendiente: leerCola(), cobrosPorRevisar: leerRevision(),
+  const payload = { clientes, historial: conMovimientosDeCola(historialCompleto, leerCola()), colaPendiente: leerCola(), cobrosPorRevisar: leerRevision(),
                     ts: new Date().toISOString(), v: '2.1' };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'}));
@@ -251,10 +262,12 @@ function prepararRestauracion(payload) {
   }
   const validos = payload.clientes.filter(clienteImportadoValido)
     // Sin saldo en el archivo se calcula: quincenas faltantes × pago
-    .map(c => ({ ...c, saldo: Number.isFinite(c.saldo) ? c.saldo : (c.nq - c.pagadas) * c.pq, createdAt: c.createdAt || new Date().toISOString() }));
+    .map(c => ({ ...c, saldo: Number.isFinite(c.saldo) ? c.saldo : (c.nq - c.pagadas) * c.pq, pagos: pagosDe(c), createdAt: c.createdAt || new Date().toISOString() }));
   const omitidos = payload.clientes.length - validos.length;
   if (!validos.length) { toast('Archivo inválido: sin registros con estructura correcta', 'err'); return null; }
-  const hist = (Array.isArray(payload.historial) ? payload.historial : [])
+  // Los respaldos anteriores traían los cobros en cola aparte del historial
+  const cola = Array.isArray(payload.colaPendiente) ? payload.colaPendiente : [];
+  const hist = conMovimientosDeCola((Array.isArray(payload.historial) ? payload.historial : []).filter(Boolean), cola)
     .filter(h => h && typeof h === 'object' && typeof h.clienteId === 'string'
       && (h.qIndex === undefined || h.qIndex === null || Number.isInteger(h.qIndex))
       && ['PAGO', 'REVERSO', 'AJUSTE'].includes(h.accion)
@@ -262,22 +275,41 @@ function prepararRestauracion(payload) {
     .map((h, i) => ({ ...h, id: (typeof h.id === 'string' && ID_VALIDO.test(h.id)) ? h.id : 'h_rest_' + Date.now() + '_' + i }));
   const tsLabel = payload.ts ? new Date(payload.ts).toLocaleDateString('es-MX') : 'fecha desconocida';
 
+  const posteriores = USE_FB ? cobrosPosteriores(historial, validos, hist) : [];
   const destino = USE_FB
     ? 'Se guardará EN LA NUBE y lo verán TODOS los dispositivos.\nLos acreditados que no estén en el respaldo se eliminarán de la nube.\nEl historial del respaldo se agrega; no se borra historial existente.'
     : 'Se guardará en este dispositivo y reemplazará los datos actuales.';
   document.getElementById('rest-msg').textContent =
     `¿Restaurar ${validos.length} acreditados y ${hist.length} movimientos del respaldo del ${tsLabel}?\n\n${destino}`
+    + (posteriores.length ? `\n\n⚠️ Hay ${posteriores.length} cobro(s) posteriores al respaldo por $${posteriores.reduce((a, h) => a + (h.monto || 0), 0).toLocaleString('es-MX')}. Se anularán con un REVERSO: si sí los recibiste, tendrás que volver a cobrarlos.` : '')
     + (omitidos ? `\n\n⚠️ Se omitirán ${omitidos} registros con datos inválidos.` : '');
+  const porRevisar = Array.isArray(payload.cobrosPorRevisar) ? payload.cobrosPorRevisar : [];
   const ok = document.getElementById('rest-ok');
   ok.disabled = false;
   ok.onclick = async () => {
     ok.disabled = true;
     const exito = await restaurarRespaldo(validos, hist, omitidos);
     ok.disabled = false;
+    // Lo que estaba "por revisar" vuelve a esa lista (sin repetir ni revivir lo resuelto)
+    if (exito) {
+      const listos = new Set([...hist.map(h => h.id), ...leerCola('hd_cola_descartados').map(x => x.log && x.log.id)]);
+      porRevisar.filter(it => it && it.log && ID_VALIDO.test(it.log.id) && !listos.has(it.log.id))
+        .forEach(it => moverARevision(it, it.tipo === 'fallido' ? 'fallido' : 'revision', String(it.motivo || ''), !!it.contable));
+    }
     if (exito) cm('m-restaurar');
   };
   om('m-restaurar');
   return { validos, hist, omitidos };
+}
+
+// Cobros de la nube que el respaldo no conoce y cuya cuota quedará SIN pagar al
+// restaurar. Si siguieran contando, cobrarla otra vez la sumaría doble.
+function cobrosPosteriores(histNube, validos, histRespaldo) {
+  const ids = new Set(histRespaldo.map(h => h.id)), porId = new Map(validos.map(c => [c.id, c]));
+  return conciliarPagos(histNube).reversibles.filter(h => {
+    const c = porId.get(h.clienteId);
+    return c && !ids.has(h.id) && Number.isInteger(h.qIndex) && !pagosDe(c)[h.qIndex];
+  });
 }
 
 function conTiempoLimite(promesa, ms, mensaje) {
@@ -303,12 +335,20 @@ async function restaurarRespaldo(validos, hist, omitidos = 0) {
       if (!navigator.onLine) throw new Error('Sin conexión: restaurar necesita internet para confirmar con la nube');
       toast('Restaurando en la nube…', 'wa');
       const actuales = await conTiempoLimite(CLI().get({ source: 'server' }), 30000, 'La nube no respondió al leer los acreditados actuales');
+      const nubeHist = await conTiempoLimite(obtenerHistorialCompleto(), 60000, 'La nube no respondió al leer el historial');
+      const ahora = new Date();
+      const reversos = cobrosPosteriores(nubeHist, validos, hist).map(h => ({
+        id: nuevoLogId(), clienteId: h.clienteId, nombre: h.nombre, monto: h.monto, qIndex: h.qIndex, qKey: h.qKey || null,
+        accion: 'REVERSO', anula: h.id, detalle: 'Anulado al restaurar un respaldo anterior a este cobro',
+        fecha: ahora.toLocaleDateString('es-MX'), hora: ahora.toLocaleTimeString('es-MX'), ts: ahora.toISOString()
+      }));
       const idsRespaldo = new Set(validos.map(c => c.id));
       // Orden: primero se escribe lo del respaldo y al final se borra lo que
       // sobra — si algo falla a la mitad, nunca queda menos información.
       const ops = [];
       validos.forEach(c => ops.push(b => b.set(CLI().doc(c.id), { ...c, alerta: calcAlerta(c) })));
       hist.forEach(h => ops.push(b => b.set(HIST().doc(h.id), h)));
+      reversos.forEach(h => ops.push(b => b.set(HIST().doc(h.id), h)));
       actuales.docs.forEach(d => { if (!idsRespaldo.has(d.id)) ops.push(b => b.delete(d.ref)); });
       const TAM = 450; // límite de Firestore: 500 operaciones por lote
       totalLotes = Math.ceil(ops.length / TAM);

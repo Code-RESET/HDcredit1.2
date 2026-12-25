@@ -251,8 +251,12 @@ _¡Gracias por tu confianza! 🙏_`;
 function waCliente(id) {
   const c = clientes.find(x=>x.id===id); if(!c) return;
   if (!c.telefono) { toast('Sin teléfono registrado', 'wrn'); return; }
+  if (!(c.saldo > 0)) { toast(`${c.nombre} ya liquidó: no hay nada que recordar`, 'wrn'); return; }
   const faltantes = c.nq - c.pagadas;
-  const msg = c.producto === 'unico_30d'
+  const vencidas = cuotasVencidas(c).length;
+  const msg = vencidas
+    ? `Hola ${c.nombre} 👋\n\nTe recordamos que ${c.producto === 'unico_30d' ? 'tu pago único está *vencido*' : `tienes *${vencidas} ${vencidas === 1 ? 'pago vencido' : 'pagos vencidos'}*`} por *$${(vencidas * c.pq).toLocaleString('es-MX')}*.\n\n💰 Saldo: $${c.saldo.toLocaleString('es-MX')}\n\nPor favor comunícate para ponerte al corriente. ¡Gracias! — HD Crédit 🙏`
+    : c.producto === 'unico_30d'
     ? `Hola ${c.nombre} 👋\n\nTe recordamos que tu pago único de *$${c.pq.toLocaleString('es-MX')}* está próximo a vencer.\n\n💰 Saldo: $${c.saldo.toLocaleString('es-MX')}\n\n¡Gracias! — HD Crédit 🙏`
     : `Hola ${c.nombre} 👋\n\nTe recordamos que tu pago quincenal de *$${c.pq.toLocaleString('es-MX')}* está próximo.\n\n📊 Quincenas: ${c.pagadas}/${c.nq} · Faltan: ${faltantes}\n💰 Saldo: $${c.saldo.toLocaleString('es-MX')}\n\n¡Gracias! — HD Crédit 🙏`;
   window.open(`https://wa.me/52${c.telefono}?text=${encodeURIComponent(msg)}`, '_blank');
@@ -353,7 +357,7 @@ function renderDash() {
    RENDER CLIENTES
 ============================================================ */
 function renderC(list) {
-  const data = list || clientes;
+  const data = list || clientesFiltrados();
   const tb = document.getElementById('tb-c');
   if (!data.length) { tb.innerHTML='<tr><td colspan="12" style="text-align:center;padding:28px;color:var(--muted)">Sin acreditados</td></tr>'; return; }
   tb.innerHTML = data.map((c,i)=>{
@@ -387,29 +391,32 @@ function renderC(list) {
         <button class="btn btn-s btn-sm btn-ic" onclick="openReporte('${c.id}')" title="Reporte Personal" style="color:var(--purple)"><i class="fas fa-clipboard-list"></i></button>
         <button class="btn btn-s btn-sm btn-ic" onclick="openEC('${c.id}')" title="Estado de cuenta"><i class="fas fa-file-invoice"></i></button>
         <button class="btn btn-s btn-sm btn-ic" onclick="editC('${c.id}')" title="Editar"><i class="fas fa-edit"></i></button>
-        ${c.telefono?`<button class="btn btn-wa btn-sm btn-ic" onclick="waCliente('${c.id}')" title="WhatsApp"><i class="fab fa-whatsapp"></i></button>`:''}
+        ${c.telefono&&c.saldo>0?`<button class="btn btn-wa btn-sm btn-ic" onclick="waCliente('${c.id}')" title="WhatsApp"><i class="fab fa-whatsapp"></i></button>`:''}
         <button class="btn btn-d btn-sm btn-ic" onclick="confirmDel('${c.id}')" title="Eliminar"><i class="fas fa-trash"></i></button>
       </div></td>
     </tr>`;
   }).join('');
 }
 
+// Búsqueda y filtros de Acreditados. renderC() siempre pasa por aquí: antes, al
+// llegar datos de la nube, la tabla volvía a mostrar a todos con el filtro puesto.
+function clientesFiltrados() {
+  const q = document.getElementById('srch-c').value.trim().toLowerCase();
+  const est = document.getElementById('flt-est').value;
+  const plazo = document.getElementById('flt-plazo').value;
+  const prod = document.getElementById('flt-prod').value;
+  return clientes.filter(c=>{
+    const e = c.saldo===0?'liquidado':calcAlerta(c)==='ATRASADO'?'atrasado':'al_corriente';
+    return (c.nombre||'').toLowerCase().includes(q)
+      && (!est||e===est)
+      && (!plazo||String(c.nq)===plazo)
+      && (!prod||(c.producto||'quincenal_fijo')===prod);
+  });
+}
 let _filterCTimer;
 function filterC() {
   clearTimeout(_filterCTimer);
-  _filterCTimer = setTimeout(() => {
-    const q = document.getElementById('srch-c').value.toLowerCase();
-    const est = document.getElementById('flt-est').value;
-    const plazo = document.getElementById('flt-plazo').value;
-    const prod = document.getElementById('flt-prod').value;
-    renderC(clientes.filter(c=>{
-      const e = c.saldo===0?'liquidado':calcAlerta(c)==='ATRASADO'?'atrasado':'al_corriente';
-      return (c.nombre||'').toLowerCase().includes(q)
-        && (!est||e===est)
-        && (!plazo||String(c.nq)===plazo)
-        && (!prod||(c.producto||'quincenal_fijo')===prod);
-    }));
-  }, 180);
+  _filterCTimer = setTimeout(() => renderC(), 180);
 }
 
 function calcVenc(inicio, nq, producto = 'quincenal_fijo') {
@@ -507,8 +514,7 @@ function showUndo(nombre, wasPago) {
     <span class="undo-msg">${wasPago ? '✅' : '↩️'} <strong>${esc(nombre)}</strong> — ${wasPago ? 'cobrado' : 'revertido'}</span>
     <button class="undo-btn" onclick="undoLastPago()"><i class="fas fa-undo"></i> Deshacer</button>
     <div class="undo-prog"></div>`;
-  const container = document.getElementById('cl-items');
-  if (container) container.parentNode.insertBefore(bar, container);
+  document.body.appendChild(bar); // fija abajo: se ve desde cualquier pantalla
   const t = setTimeout(() => { const b = document.getElementById('undo-bar'); if(b) b.remove(); }, 8000);
   bar.dataset.timer = String(t);
 }
@@ -544,7 +550,7 @@ function renderCL() {
   if (aviso) aviso.hidden = qKey === curQKey();
   // Acreditados con algún pago EN PIE en la quincena elegida (si pagó dos y se
   // revierte uno, sigue contando como cobrado)
-  const pagaron = new Set(pagosVigentes().filter(h => h.qKey === qKey).map(h => h.clienteId));
+  const pagaron = new Set(pagosVigentes().filter(h => h.qKey === qKey && h.qIndex !== null).map(h => h.clienteId));
   // Calcular isPaid por adelantado para poder ordenar
   const activos = clientes
     // El checklist está organizado por quincena — el préstamo a 30 días no
@@ -586,7 +592,7 @@ function renderCL() {
         <button class="pb2 u" onclick="openReporte('${c.id}')" title="Morosos y Recargos" style="width:30px;height:30px;font-size:.72rem"><i class="fas fa-clipboard-list" style="color:var(--purple)"></i></button>
         <button class="pb2 u" onclick="openReverso('${c.id}')" title="Retroceder pago" style="width:30px;height:30px;font-size:.72rem"><i class="fas fa-undo" style="color:var(--danger)"></i></button>
         <button class="pb2 u" onclick="openEC('${c.id}')" title="Estado de cuenta" style="width:30px;height:30px;font-size:.72rem"><i class="fas fa-file-invoice" style="color:var(--info)"></i></button>
-        ${c.telefono?`<button class="pb2 u" onclick="waCliente('${c.id}')" title="WhatsApp" style="width:30px;height:30px;font-size:.72rem"><i class="fab fa-whatsapp" style="color:#25d366"></i></button>`:''}
+        ${c.telefono&&c.saldo>0?`<button class="pb2 u" onclick="waCliente('${c.id}')" title="WhatsApp" style="width:30px;height:30px;font-size:.72rem"><i class="fab fa-whatsapp" style="color:#25d366"></i></button>`:''}
       </div>
     </div>`;
   }).join('') || '<div style="padding:32px;text-align:center;color:var(--muted)">Sin acreditados activos</div>';
@@ -603,9 +609,9 @@ function renderCL() {
 /* ============================================================
    RENDER HISTORIAL
 ============================================================ */
-function renderH(list) {
-  const filtrando = !!list;
-  const data = (list||historial).slice(0,300);
+function renderH() {
+  const q = document.getElementById('srch-h').value.trim().toLowerCase();
+  const data = (q ? historial.filter(h=>(h.nombre||'').toLowerCase().includes(q)) : historial).slice(0,300);
   const tb = document.getElementById('tb-h');
   tb.innerHTML = data.length ? data.map(h=>`<tr>
     <td><strong>${esc(h.nombre||'—')}</strong></td>
@@ -613,16 +619,18 @@ function renderH(list) {
     <td><span style="font-family:'DM Mono',monospace;font-size:.76rem">${esc(h.qKey||'—')}</span></td>
     <td>${esc(h.fecha||'—')}</td>
     <td style="font-family:'DM Mono',monospace;font-size:.75rem;color:var(--muted)">${esc(h.hora||'—')}</td>
-    <td><span class="badge ${h.accion==='PAGO'?'bg':'by'}">${esc(h.accion||'—')}</span></td>
+    <td><span class="badge ${h.accion==='PAGO'?'bg':'by'}">${esc(h.accion||'—')}</span>${h.detalle?`<div style="font-size:.7rem;color:var(--muted);margin-top:3px;white-space:normal;min-width:200px">${esc(h.detalle)}</div>`:''}</td>
   </tr>`).join('')
     : '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--muted)">Sin registros</td></tr>';
 
-  // Botón "Cargar historial anterior": solo aplica a la lista completa (sin
-  // filtro de búsqueda) y mientras haya páginas viejas fuera de la ventana
+  // Botón "Cargar historial anterior": también al buscar, porque la búsqueda
+  // solo ve lo ya cargado. Aparece mientras haya páginas viejas fuera de la ventana
   // en vivo por traer desde Firestore
   const wrap = document.getElementById('h-mas');
   if (wrap) {
-    wrap.style.display = (!filtrando && USE_FB && _histHayMas) ? '' : 'none';
+    wrap.style.display = (USE_FB && _histHayMas) ? '' : 'none';
+    const nota = document.getElementById('h-mas-nota');
+    if (nota) nota.hidden = !q;
     const btn = document.getElementById('h-mas-btn');
     if (btn) {
       btn.disabled = _histCargando;
@@ -637,8 +645,7 @@ let _filterHTimer;
 function filterH() {
   clearTimeout(_filterHTimer);
   _filterHTimer = setTimeout(() => {
-    const q = document.getElementById('srch-h').value.toLowerCase();
-    renderH(historial.filter(h=>(h.nombre||'').toLowerCase().includes(q)));
+    renderH();
   }, 180);
 }
 

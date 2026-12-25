@@ -66,7 +66,7 @@ function sdkFalso({ sesion, nube, cred, autorizados, ctl }) {
     return { docs, empty: !docs.length, metadata: { fromCache: !!fromCache, hasPendingWrites: false } };
   };
   const docRef = p => ({ path: p, id: p.split('/').pop(), collection: n => col(p + '/' + n),
-    get: async () => ({ exists: store.has(p), data: () => store.get(p) }), set: async () => {}, delete: async () => {} });
+    get: async () => ({ exists: store.has(p), data: () => store.get(p) }), set: async () => {}, update: async () => {}, delete: async () => {} });
   const col = p => {
     const q = { path: p, doc: id => docRef(p + '/' + id), orderBy: () => q, where: () => q, limit: () => q, startAfter: () => q,
       // Lectura al servidor: aplica las "reglas" (solo UID autorizados)

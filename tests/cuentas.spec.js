@@ -93,7 +93,7 @@ for (const viejo of [false, true]) {
       if (!viejo) { await registrarCobro('A', 0, 'PAGO'); historial[0].ts = '2026-12-02T18:00:00.000Z'; }
       editC('A');
       document.getElementById('f-monto').value = '10000'; document.getElementById('f-pag').value = '0';
-      await saveC();
+      const g = saveC(); responderAjuste('renovacion'); await g;
       const tras = D();
       // El pago del préstamo anterior no se puede anular desde el nuevo
       return { tras, orig: pagoVigenteDe('A', 0) };
@@ -103,15 +103,14 @@ for (const viejo of [false, true]) {
   });
 }
 
-for (const acepta of [true, false]) {
+for (const acepta of [true, false]) { // dinero/error frente a solo corregir
   test(`4b. subir quincenas pagadas a mano: ${acepta ? 'aceptar suma' : 'cancelar no suma'} a Cobrado; bajarlas lo resta`, async ({ page }) => {
     await abrir(page, '2026-12-10');
-    page.on('dialog', d => acepta ? d.accept() : d.dismiss());
-    const r = await page.evaluate(async () => {
+    const r = await page.evaluate(async acepta => {
       clientes = [C('A', { inicio: '2026-11-05' })]; historial = [];
-      const pon = async n => { editC('A'); document.getElementById('f-pag').value = n; await saveC(); return D(); };
-      return { sube: await pon('2'), baja: await pon('1') };
-    });
+      const pon = async (n, m) => { editC('A'); document.getElementById('f-pag').value = n; const g = saveC(); responderAjuste(m); await g; return D(); };
+      return { sube: await pon('2', acepta ? 'dinero' : 'correccion'), baja: await pon('1', acepta ? 'error' : 'renovacion') };
+    }, acepta);
     expect(r.sube).toMatchObject({ cobrado: acepta ? '$2,166' : '$0', saldo: '$4,332' });
     expect(r.baja).toMatchObject({ cobrado: acepta ? '$1,083' : '$0', saldo: '$5,415' });
   });
@@ -203,4 +202,145 @@ test('10. un respaldo sin saldo se restaura calculándolo', async ({ page }) => 
     return D().saldo;
   });
   expect(r).toBe('$5,415');
+});
+
+/* ───────────── Revisión general (v20261225) ───────────── */
+const editar = (page, campos, motivo) => page.evaluate(async ({ campos, motivo }) => {
+  editC('A');
+  for (const [k, v] of Object.entries(campos)) document.getElementById(k).value = v;
+  const g = saveC(); responderAjuste(motivo); await g; return D();
+}, { campos, motivo });
+
+test('H1. renovar por el mismo monto y plazo conserva lo cobrado', async ({ page }) => {
+  await abrir(page, '2026-12-24');
+  await page.evaluate(async () => { clientes = [C('A', { inicio: '2026-11-20', producto: 'unico_30d' })]; historial = []; await registrarCobro('A', 0, 'PAGO'); });
+  const d = await editar(page, { 'f-pag': '0', 'f-ini': '2026-12-24' }, 'renovacion');
+  expect(d).toMatchObject({ cobrado: '$5,750', ganancia: '$750', saldo: '$5,750' });
+});
+
+test('H2. corregir el monto y anular el pago mal anotado no duplica; acortar el plazo también resta', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(async () => { clientes = [C('A', { inicio: '2026-12-01' })]; historial = []; await registrarCobro('A', 0, 'PAGO'); });
+  expect(await editar(page, { 'f-monto': '6000', 'f-pag': '0' }, 'error')).toMatchObject({ cobrado: '$0' });
+  const r = await page.evaluate(async () => {
+    await registrarCobro('A', 0, 'PAGO'); const d1 = D().cobrado;
+    clientes = [C('A', { inicio: '2026-06-01', nq: 12 })]; historial = [];
+    for (let i = 0; i < 8; i++) await registrarCobro('A', i, 'PAGO');
+    return d1;
+  });
+  expect(r).toBe('$1,300');
+  // 8 pagos de $667 = $5,336; quedan 6 cuotas: se restan 2
+  expect(await editar(page, { 'f-plazo': '6' }, 'error')).toMatchObject({ cobrado: '$4,002', saldo: '$0' });
+});
+
+test('M7. "No guardar" no cambia nada y deja volver a guardar', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(() => { clientes = [C('A', { inicio: '2026-12-01' })]; historial = []; editC('A'); });
+  await page.fill('#f-pag', '3');
+  await page.click('#btn-save-c');
+  await page.click('[data-aj="nada"]');
+  expect(await page.evaluate(() => [clientes[0].pagadas, historial.length, _guardandoCliente])).toEqual([0, 0, false]);
+});
+
+test('H8. un reverso con el reloj atrasado sí resta', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(async () => { clientes = [C('A', { inicio: '2026-12-01' })]; historial = []; await registrarCobro('A', 0, 'PAGO'); });
+  await page.clock.setFixedTime(new Date('2026-12-10T12:28:00-06:00'));
+  expect(await page.evaluate(async () => { await doReverso('A', 0); return D(); })).toMatchObject({ cobrado: '$0', ganancia: '$0' });
+});
+
+test('M2. la búsqueda se conserva cuando llegan datos nuevos (Acreditados e Historial)', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(async () => { clientes = [C('ANA', { inicio: '2026-12-01' }), C('LUIS', { inicio: '2026-12-01' })]; historial = [];
+    await registrarCobro('ANA', 0, 'PAGO'); await registrarCobro('LUIS', 0, 'PAGO'); gv('clientes'); });
+  await page.fill('#srch-c', 'ana');
+  await expect(page.locator('#tb-c tr')).toHaveCount(1);
+  await page.evaluate(() => refresh());
+  await expect(page.locator('#tb-c tr')).toHaveCount(1);
+  await page.evaluate(() => gv('historial'));
+  await page.fill('#srch-h', 'luis');
+  await expect(page.locator('#tb-h tr')).toHaveCount(1);
+  await page.evaluate(() => refresh());
+  await expect(page.locator('#tb-h tr')).toHaveCount(1);
+});
+
+test('M5. teléfono: acepta +52 y rechaza los incompletos', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  expect(await page.evaluate(() => ['+52 81 1234 5678', '5218112345678', '(81) 1234-5678', '', '812345', '52811234567'].map(normalizarTelefono)))
+    .toEqual(['8112345678', '8112345678', '8112345678', '', null, null]);
+});
+
+test('M6. el recordatorio de WhatsApp distingue vencido, próximo y liquidado', async ({ page }) => {
+  await abrir(page, '2026-12-24');
+  const r = await page.evaluate(() => {
+    const urls = []; window.open = u => { urls.push(decodeURIComponent(u)); };
+    const t = { telefono: '8112345678' };
+    clientes = [{ ...C('V', { inicio: '2026-11-20' }), ...t }, { ...C('P', { inicio: '2026-12-20' }), ...t }, { ...C('L', { inicio: '2026-01-01', pagadas: 6 }), ...t }];
+    ['V', 'P', 'L'].forEach(waCliente);
+    return urls;
+  });
+  expect(r).toHaveLength(2);
+  expect(r[0]).toContain('2 pagos vencidos'); expect(r[0]).toContain('$2,166'); expect(r[0]).not.toContain('próximo');
+  expect(r[1]).toContain('está próximo');
+});
+
+test('L1. CSV con acentos para Excel y sin fórmulas ejecutables', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(() => { clientes = [{ ...C('A', { inicio: '2026-12-01' }), nombre: '=HYPERLINK("x")' }]; });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => doExport())]);
+  const b = require('fs').readFileSync(await d.path());
+  expect([...b.subarray(0, 3)]).toEqual([0xEF, 0xBB, 0xBF]);
+  expect(b.toString('utf8')).toContain('"\'=HYPERLINK(""x"")"');
+});
+
+test('L6. un respaldo con pagos que no cuadran se corrige al restaurar', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  const r = await page.evaluate(async () => {
+    const p = prepararRestauracion({ clientes: [{ ...C('A', { inicio: '2026-10-01', pagadas: 3 }), pagos: [] }] });
+    await restaurarRespaldo(p.validos, []);
+    await registrarCobro('A', 3, 'PAGO');
+    return [clientes[0].pagadas, clientes[0].saldo];
+  });
+  expect(r).toEqual([4, 2166]);
+});
+
+test('L2/L3. en celular el monto no se sale de la pantalla y Deshacer se ve desde Acreditados', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await abrir(page, '2026-12-10');
+  await page.evaluate(async () => { clientes = [{ ...C('A', { inicio: '2026-12-01' }), nombre: 'María Guadalupe Hernández Villarreal' }]; historial = []; renderCL(); });
+  const b = await page.locator('#cl-items .camt').boundingBox();
+  expect(b.x + b.width).toBeLessThanOrEqual(375);
+  await page.evaluate(async () => { gv('clientes'); await registrarCobro('A', 0, 'PAGO'); });
+  await expect(page.locator('#undo-bar')).toBeInViewport();
+});
+
+test('M9. al imprimir Reportes la tabla no se corta y el menú no sale', async ({ page }) => {
+  await abrir(page, '2026-12-10');
+  await page.evaluate(() => { clientes = Array.from({ length: 60 }, (_, i) => C('N' + i, { inicio: '2026-12-01' })); gv('reportes'); });
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('#sidebar')).toBeHidden();
+  expect(await page.evaluate(() => { const t = document.querySelector('#v-reportes .ts'); return t.scrollHeight - t.clientHeight; })).toBeLessThanOrEqual(1);
+});
+
+test.describe('M8. señal muy débil', () => {
+  test.use({ serviceWorkers: 'allow' });
+  test('si el servidor acepta pero no contesta, la app abre con la copia guardada', async ({ page }) => {
+    const http = require('http'), fs = require('fs'), path = require('path');
+    let colgado = false;
+    const srv = http.createServer((q, s) => {
+      if (colgado) return; // nunca responde
+      fs.readFile(path.join(__dirname, '..', q.url.split('?')[0]), (e, d) => {
+        s.writeHead(e ? 404 : 200, { 'content-type': q.url.includes('.js') && !q.url.includes('.json') ? 'text/javascript' : 'text/html' }); s.end(e ? '' : d);
+      });
+    }).listen(0);
+    const url = `http://localhost:${srv.address().port}/index.html`;
+    try {
+      await page.addInitScript(() => { localStorage.setItem('hd_fb', 'local'); localStorage.setItem('hd_local_manual', '1'); });
+      await page.goto(url, { waitUntil: 'load' });
+      await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+      colgado = true;
+      await page.goto(url, { waitUntil: 'commit', timeout: 15000 });
+      await page.waitForFunction(() => window.HD_APP_VERSION && window.HD_APP_VERSION === window.HD_VERSION, null, { timeout: 10000 });
+    } finally { srv.closeAllConnections(); srv.close(); }
+  });
 });

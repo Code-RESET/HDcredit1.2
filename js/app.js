@@ -178,6 +178,7 @@ function gv(name){
   }
   if(name==='dashboard') renderDash();
   if(name==='checklist') renderCL();
+  if(name==='clientes') renderC();
   if(name==='historial') renderH();
   if(name==='reportes') renderRep();
   if(name==='morosos') renderMorosos();
@@ -209,6 +210,7 @@ document.addEventListener('visibilitychange', () => {
     syncAlertas();
     renderDash();
     renderCL();
+    renderC();
     renderMorosos();
   }
 });
@@ -351,4 +353,4 @@ window.abrirRevision=abrirRevision; window.reintentarRevision=reintentarRevision
 
 init();
 // Al final: si algo falló antes, index.html lo detecta y avisa.
-window.HD_APP_VERSION = '20261224';
+window.HD_APP_VERSION = '20261225';

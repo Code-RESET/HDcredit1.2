@@ -83,19 +83,30 @@ function rangoQuincenaActual() {
    ORIGINAL y no la quincena en que se tocó el botón.
 ============================================================ */
 // ¿El AJUSTE convirtió el registro en otro préstamo (renovación)?
+// Los AJUSTE nuevos lo dicen (se le pregunta al usuario); en los viejos se deduce.
 function esRenovacion(h) {
+  if (typeof h.renovacion === 'boolean') return h.renovacion;
   const a = h.antes, d = h.despues;
   return !!(a && d) && (d.pagadas || 0) < (a.pagadas || 0)
-    && (a.monto !== d.monto || a.nq !== d.nq || a.producto !== d.producto);
+    && (a.monto !== d.monto || a.nq !== d.nq || a.producto !== d.producto
+      || ((d.pagadas || 0) === 0 && a.pagadas === a.nq));
 }
-// PAGOs que siguen en pie (no revertidos), del más viejo al más nuevo.
-function pagosVigentes(lista = historial) {
+// vigentes: PAGOs que siguen en pie (no revertidos), del más viejo al más
+// nuevo. reversibles: los vigentes que pertenecen al préstamo ACTUAL.
+function pagosVigentes(lista = historial) { return conciliarPagos(lista).vigentes; }
+function conciliarPagos(lista) {
   const ms = h => { const t = Date.parse(h.ts); return Number.isNaN(t) ? 0 : t; };
   // historial viene del más nuevo al más viejo: se invierte antes de ordenar
   // para que dos movimientos con la misma hora conserven su orden real
   const orden = lista.filter(Boolean).slice().reverse().sort((a, b) => ms(a) - ms(b));
   const abiertos = new Map(), anulados = new Set(), pagos = [];
+  // Los REVERSO nuevos dicen qué pago anulan: así no importa si el reloj de
+  // un teléfono va atrasado y el reverso parece anterior al pago.
+  const porAnular = new Set(orden.filter(h => h.accion === 'REVERSO' && h.anula).map(h => h.anula));
+  const hayPago = new Set(orden.filter(h => h.accion === 'PAGO').map(h => h.id));
   orden.forEach(h => {
+    if (h.accion === 'PAGO' && porAnular.has(h.id)) return;
+    if (h.accion === 'REVERSO' && h.anula && hayPago.has(h.anula)) return;
     const k = h.clienteId + '|' + h.qIndex;
     if (h.accion === 'PAGO') {
       pagos.push(h);
@@ -109,13 +120,13 @@ function pagosVigentes(lista = historial) {
       [...abiertos.keys()].filter(x => x.startsWith(h.clienteId + '|')).forEach(x => abiertos.delete(x));
     }
   });
-  return pagos.filter(h => !anulados.has(h));
+  const reversibles = [];
+  abiertos.forEach(l => reversibles.push(...l));
+  return { vigentes: pagos.filter(h => !anulados.has(h)), reversibles };
 }
 // El pago en pie de una cuota concreta (el que un REVERSO anularía)
 function pagoVigenteDe(cid, qIdx) {
-  const suyos = historial.filter(h => h && h.clienteId === cid);
-  const desde = suyos.filter(h => h.accion === 'AJUSTE' && esRenovacion(h)).map(h => String(h.ts)).sort().pop() || '';
-  return pagosVigentes(suyos).filter(h => h.qIndex === qIdx && String(h.ts) >= desde).pop() || null;
+  return conciliarPagos(historial.filter(h => h && h.clienteId === cid)).reversibles.filter(h => h.qIndex === qIdx).pop() || null;
 }
 // Quincena en la que se REGISTRÓ el cobro. La etiqueta h.qKey es solo la
 // quincena elegida en el Checklist: no dice cuándo entró el dinero.
@@ -366,6 +377,42 @@ async function saveC() {
   finally { _guardandoCliente = false; if (btn) btn.disabled = false; }
 }
 
+// Teléfono a 10 dígitos: acepta +52 / 521 al inicio. null = no válido.
+function normalizarTelefono(txt) {
+  const d = String(txt || '').replace(/\D/g, '');
+  if (!d) return '';
+  const n = /^52\d{10}$|^521\d{10}$/.test(d) ? d.slice(-10) : d;
+  return n.length === 10 ? n : null;
+}
+
+// Cambiar monto, plazo o quincenas pagadas puede significar cosas muy
+// distintas para las cuentas: se pregunta en vez de adivinar. Devuelve
+// 'renovacion' | 'dinero' | 'error' | 'correccion', o null (no guardar).
+let _resolverAjuste = null;
+function preguntarAjuste(base, nuevo, pagadasRenovacion) {
+  const dif = nuevo.pagadas - base.pagadas;
+  const mismo = nuevo.producto === base.producto && nuevo.monto === base.monto && nuevo.nq === base.nq;
+  const $ = n => '$' + n.toLocaleString('es-MX');
+  const ops = [];
+  if (base.pagadas > 0 && (dif < 0 || !mismo)) ops.push(['renovacion', 'Es un préstamo nuevo (renovación)', `Lo cobrado del préstamo anterior se conserva. El nuevo empieza con ${pagadasRenovacion} pagadas.`]);
+  if (dif > 0) ops.push(['dinero', `Recibí hoy ese dinero (${$(dif * nuevo.pq)})`, 'Se suma a Cobrado de esta quincena.']);
+  if (dif < 0) ops.push(['error', 'Esos pagos se anotaron por error', 'Se restan de Cobrado.']);
+  if (dif > 0 || !mismo) ops.push(['correccion', 'Solo corregir los datos', 'Cobrado no cambia.']);
+  // Sin pagos antes ni ahora no hay dinero en duda
+  if (base.pagadas === 0 && dif === 0) return Promise.resolve('correccion');
+  document.getElementById('aj-msg').textContent = `Quincenas pagadas: ${base.pagadas} → ${nuevo.pagadas}`
+    + (mismo ? '' : ` · Préstamo: ${$(base.monto)} a ${base.nq}Q → ${$(nuevo.monto)} a ${nuevo.nq}Q`);
+  document.getElementById('aj-ops').innerHTML = ops.map(([k, t, d]) =>
+    `<button class="btn btn-s aj-op" data-aj="${k}" onclick="responderAjuste('${k}')"><strong>${t}</strong><span>${d}</span></button>`).join('');
+  om('m-ajuste');
+  return new Promise(r => { _resolverAjuste = r; });
+}
+function responderAjuste(k) {
+  cm('m-ajuste');
+  const r = _resolverAjuste; _resolverAjuste = null;
+  if (r) r(k);
+}
+
 async function _saveC() {
   const nombre = document.getElementById('f-nom').value.trim();
   const producto = document.getElementById('f-producto').value || 'quincenal_fijo';
@@ -373,11 +420,12 @@ async function _saveC() {
   const nq = producto === 'unico_30d' ? 1 : (parseInt(document.getElementById('f-plazo').value)||0);
   const inicio = document.getElementById('f-ini').value;
   const pagadasRaw = parseInt(document.getElementById('f-pag').value)||0;
-  const telefono = document.getElementById('f-tel').value.replace(/\D/g,'').slice(0,10);
+  const telefono = normalizarTelefono(document.getElementById('f-tel').value);
   const notas = document.getElementById('f-notas').value.trim();
   const eid = document.getElementById('eid').value;
 
   if (!nombre || !monto || !nq) { toast('Completa los campos requeridos', 'wrn'); return; }
+  if (telefono === null) { toast('El teléfono debe tener 10 dígitos (con o sin +52)', 'err'); return; }
   if (pagadasRaw < 0) { toast('Las quincenas pagadas no pueden ser negativas', 'err'); return; }
   const pagadas = Math.min(pagadasRaw, nq);
   let pq;
@@ -400,9 +448,13 @@ async function _saveC() {
     const cambioDinero = producto !== base.producto || monto !== base.monto || nq !== base.nq || pagadas !== base.pagadas;
     if (!cambioDinero) {
       if (USE_FB) {
-        // merge de campos sueltos: funciona sin red y no toca los pagos
-        try { estado = await esperarEscritura(CLI().doc(eid).set(basicos, {merge:true}), 'Guardar acreditado'); }
-        catch(e) { reportarError('Guardar acreditado', e); toast('No se pudo guardar en la nube: ' + e.message, 'err'); return; }
+        // solo campos sueltos: funciona sin red y no toca los pagos
+        try { estado = await esperarEscritura(CLI().doc(eid).update(basicos), 'Guardar acreditado'); }
+        catch(e) {
+          // update() no crea el documento: si otro teléfono lo borró, se avisa
+          if (e.code === 'not-found') { toast(`${nombre} ya fue eliminado en otro teléfono: no se guardó`, 'err'); return; }
+          reportarError('Guardar acreditado', e); toast('No se pudo guardar en la nube: ' + e.message, 'err'); return;
+        }
       } else {
         const i = clientes.findIndex(x=>x.id===eid); if (i>=0) clientes[i] = {...clientes[i], ...basicos};
         saveLocal(); refresh();
@@ -410,24 +462,20 @@ async function _saveC() {
     } else {
       // Cambio de dinero (monto, plazo, producto o quincenas pagadas):
       // se aplica sobre el dato MÁS RECIENTE y deja un AJUSTE en historial.
-      const nuevo = { producto, monto, nq, pq, pagadas };
-      // Solo cambiaron las quincenas pagadas: ¿es dinero o una corrección?
-      const mismoPrestamo = producto === base.producto && monto === base.monto && nq === base.nq;
-      const dif = pagadas - base.pagadas;
-      let moverDinero = false;
-      if (mismoPrestamo && dif > 0) {
-        moverDinero = confirm(`Subiste las quincenas pagadas de ${base.pagadas} a ${pagadas}.\n\n¿Recibiste HOY ese dinero ($${(dif * pq).toLocaleString('es-MX')})?\n\nAceptar: se suma a Cobrado de esta quincena.\nCancelar: solo se corrige el registro, sin sumar a Cobrado.`);
-      } else if (mismoPrestamo && dif < 0) {
-        moverDinero = confirm(`Bajaste las quincenas pagadas de ${base.pagadas} a ${pagadas}.\n\n¿Esos pagos se anotaron por error?\n\nAceptar: se restan de Cobrado.\nCancelar: solo se corrige el registro, Cobrado no cambia.`);
-      }
       // Cobros de este acreditado aún sin subir: la nube no los tiene, así que
       // comparar daría un falso "otro teléfono cobró". Hay que esperar.
       if (USE_FB && leerCola().some(it => it.cid === eid)) {
         toast(`Hay cobros de ${nombre} pendientes de subir a la nube. Espera a que se sincronicen para cambiar monto, plazo o quincenas pagadas.`, 'wrn');
         return;
       }
+      if (USE_FB && !navigator.onLine) { toast('Cambiar monto, plazo o quincenas pagadas necesita internet (para no pisar cobros de otro teléfono)', 'err'); return; }
+      const nuevo = { producto, monto, nq, pq, pagadas };
+      // En una renovación, si no tocó "pagadas" se entiende que empieza en 0
+      const pagadasRenovacion = pagadasRaw === base.pagadas ? 0 : pagadas;
+      const motivo = await preguntarAjuste(base, nuevo, pagadasRenovacion);
+      if (!motivo) { toast('No se guardó ningún cambio', 'wrn'); return; }
+      if (motivo === 'renovacion') nuevo.pagadas = pagadasRenovacion;
       if (USE_FB) {
-        if (!navigator.onLine) { toast('Cambiar monto, plazo o quincenas pagadas necesita internet (para no pisar cobros de otro teléfono)', 'err'); return; }
         try {
           const res = await conTiempoLimite(DB.runTransaction(async tx => {
             const ref = CLI().doc(eid);
@@ -438,7 +486,7 @@ async function _saveC() {
               const err = new Error('Otro teléfono registró un cobro mientras editabas. Cierra y vuelve a abrir "Editar".');
               err.code = 'hd/conflicto'; throw err;
             }
-            const aj = calcularAjuste(actual, nuevo, basicos, moverDinero);
+            const aj = calcularAjuste(actual, nuevo, basicos, motivo);
             tx.set(ref, aj.campos, {merge:true});
             tx.set(HIST().doc(aj.log.id), aj.log);
             aj.movimientos.forEach(m => tx.set(HIST().doc(m.id), m));
@@ -456,7 +504,7 @@ async function _saveC() {
       } else {
         const i = clientes.findIndex(x=>x.id===eid);
         if (i < 0) { toast('Acreditado no encontrado', 'err'); return; }
-        const aj = calcularAjuste(clientes[i], nuevo, basicos, moverDinero);
+        const aj = calcularAjuste(clientes[i], nuevo, basicos, motivo);
         clientes[i] = {...clientes[i], ...aj.campos};
         historial.unshift(...aj.movimientos, aj.log);
         saveLocal(); refresh();
@@ -488,6 +536,8 @@ async function _saveC() {
 
 function confirmDel(id) {
   const c = clientes.find(x=>x.id===id); if(!c) return;
+  const freno = motivoNoEliminar(id);
+  if (freno) { toast(freno, 'wrn'); return; }
   const cobrado = pagosVigentes(historial.filter(h => h && h.clienteId === id)).reduce((a, h) => a + (h.monto || 0), 0);
   document.getElementById('conf-msg').textContent = `¿Eliminar a ${c.nombre}? Esta acción no se puede deshacer.`
     + (cobrado ? ` Los $${cobrado.toLocaleString('es-MX')} que ya le cobraste se conservan en Cobrado y en Historial. Si se anotaron por error, revierte los pagos antes de eliminar.` : '');
@@ -503,16 +553,25 @@ function capitalesPorAnotar(movs, c) {
     .map(h => ({ id: h.id, capital: capitalDePago(h, c, movs) }))
     .filter(x => x.id && x.capital !== null);
 }
+// Un cobro que solo está en este teléfono se perdería al borrar al acreditado
+function motivoNoEliminar(id) {
+  if (leerCola().some(it => it.cid === id)) return 'Hay cobros de este acreditado sin subir a la nube. Espera a que suban para eliminarlo.';
+  if (leerRevision().some(it => it.cid === id)) return 'Este acreditado tiene "Cobros por revisar". Resuélvelos antes de eliminarlo.';
+  if (USE_FB && !navigator.onLine) return 'Eliminar necesita internet';
+  return '';
+}
 async function delC(id) {
   const c = clientes.find(x => x.id === id);
+  const freno = motivoNoEliminar(id);
+  if (freno) { toast(freno, 'wrn'); return; }
   if (USE_FB) {
     try {
-      const snap = await HIST().where('clienteId', '==', id).get();
+      const snap = await conTiempoLimite(HIST().where('clienteId', '==', id).get(), 15000, 'La nube no respondió');
       const batch = DB.batch();
       capitalesPorAnotar(snap.docs.map(d => ({ ...d.data(), id: d.id })), c)
         .forEach(x => batch.set(HIST().doc(x.id), { capital: x.capital }, { merge: true }));
       batch.delete(CLI().doc(id));
-      await batch.commit(); // todo o nada
+      await conTiempoLimite(batch.commit(), 15000, 'La nube no confirmó; si vuelve la señal puede completarse solo'); // todo o nada
     } catch(e) {
       reportarError('Eliminar acreditado', e);
       toast('No se pudo eliminar en la nube: ' + e.message, 'err');
@@ -570,6 +629,7 @@ function calcularCobro(c, pagosBase, qIdx, qKey, accion, logPrevio) {
     ts: (logPrevio && logPrevio.ts) || now.toISOString()
   };
   if (accion === 'PAGO') Object.assign(log, datosDelPrestamo(c, qIdx, logPrevio));
+  else if (logPrevio && logPrevio.anula) log.anula = logPrevio.anula;
   return { pagos, pagadas, saldo, alerta, log, now };
 }
 // Foto del préstamo al momento de cobrar: cuánto del pago es capital y qué
@@ -628,11 +688,12 @@ function rescatePendiente() {
    'hd_cola_descartados' (no se elimina).
 ============================================================ */
 function leerRevision() { return leerCola('hd_cola_fallidos'); }
-function moverARevision(it, tipo, motivo) {
+// contable: el pago ya no cabe en el préstamo, pero se puede contar en Cobrado
+function moverARevision(it, tipo, motivo, contable = false) {
   const lista = leerRevision();
   if (!lista.some(x => x.log && it.log && x.log.id === it.log.id)) {
     lista.push({ cid: it.cid, qIdx: it.qIdx, qKey: it.qKey, accion: it.accion, nq: it.nq, log: it.log, creado: it.creado,
-                 tipo, motivo, fechaRevision: new Date().toISOString() });
+                 ...(it.prestamo ? { prestamo: it.prestamo } : {}), tipo, motivo, contable, fechaRevision: new Date().toISOString() });
   }
   try { guardarCola(lista, 'hd_cola_fallidos'); }
   catch(e) { reportarError('Guardar cobro por revisar', e); }
@@ -657,7 +718,8 @@ function abrirRevision() {
       <div class="err-msg"><strong>${esc((it.log && it.log.nombre) || it.cid)}</strong> · ${q} · ${esc(it.accion)} · $${esc(Number((it.log && it.log.monto) || 0).toLocaleString('es-MX'))}</div>
       <div class="err-meta" style="margin-top:4px">${esc(it.motivo || '')}</div>
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
-        ${it.tipo === 'fallido' ? `<button class="btn btn-s btn-sm" onclick="reintentarRevision('${id}')"><i class="fas fa-redo"></i> Reintentar</button>` : ''}
+        ${it.contable ? `<button class="btn btn-s btn-sm" onclick="contarRevision('${id}')"><i class="fas fa-dollar-sign"></i> Sí lo recibí: contar en Cobrado</button>` : ''}
+        ${it.tipo === 'fallido' || /^(Depende|No se subió en el rescate)/.test(it.motivo || '') ? `<button class="btn btn-s btn-sm" onclick="reintentarRevision('${id}')"><i class="fas fa-redo"></i> Reintentar</button>` : ''}
         <button class="btn btn-s btn-sm" data-descartar="${id}" onclick="descartarRevision('${id}', this)">Descartar</button>
       </div>
     </div>`;
@@ -669,13 +731,31 @@ function reintentarRevision(logId) {
   const it = lista.find(x => x.log && x.log.id === logId);
   if (!it) return false;
   const cola = leerCola();
-  if (!cola.some(x => x.log.id === logId)) cola.push({ cid: it.cid, qIdx: it.qIdx, qKey: it.qKey, accion: it.accion, nq: it.nq, log: it.log, creado: it.creado });
+  if (!cola.some(x => x.log.id === logId)) cola.push({ cid: it.cid, qIdx: it.qIdx, qKey: it.qKey, accion: it.accion, nq: it.nq, log: it.log, ...(it.prestamo ? { prestamo: it.prestamo } : {}), creado: it.creado });
   guardarCola(cola);
   guardarCola(lista.filter(x => x !== it), 'hd_cola_fallidos');
   pintarAvisoRevision();
   if (document.getElementById('m-revq').classList.contains('open')) abrirRevision();
   toast('Reintentando subir el cobro…', 'wa');
   return procesarColaCobros();
+}
+// El préstamo ya no es el mismo (renovado o eliminado) pero el dinero sí entró:
+// se guarda el PAGO en el historial sin tocar el préstamo actual. qIndex null:
+// no corresponde a ninguna de sus cuotas. Mismo id: repetirlo no lo duplica.
+async function contarRevision(logId) {
+  const it = leerRevision().find(x => x.log && x.log.id === logId);
+  if (!it || !it.contable) return false;
+  if (!navigator.onLine) { toast('Necesita internet', 'wrn'); return false; }
+  const log = { ...it.log, qIndex: null };
+  try { await conTiempoLimite(HIST().doc(log.id).set(log), 15000, 'La nube no respondió'); }
+  catch(e) { reportarError('Contar cobro por revisar', e); toast('❌ No se pudo guardar: ' + e.message, 'err'); return false; }
+  if (!historial.some(h => h.id === log.id)) historial.unshift(log);
+  guardarCola(leerRevision().filter(x => !(x.log && x.log.id === logId)), 'hd_cola_fallidos');
+  pintarAvisoRevision();
+  abrirRevision();
+  refresh();
+  toast('Cobro contado en Cobrado; el préstamo actual no cambió', 'ok');
+  return true;
 }
 // Doble confirmación: el primer toque solo pide confirmar
 function descartarRevision(logId, btn) {
@@ -700,7 +780,14 @@ function descartarRevision(logId, btn) {
 
 // Transacción de un cobro: relee acreditado y movimiento en la nube.
 // Devuelve el resultado, null (ya estaba así) o {yaAplicado:true}.
-function transaccionCobro(c, cid, qIdx, qKey, accion, logPrevio) {
+function fotoPrestamo(c) {
+  return { ts: c.prestamoTs || '', monto: c.monto, nq: c.nq, producto: c.producto || 'quincenal_fijo' };
+}
+function mismoPrestamo(foto, c) {
+  const f = fotoPrestamo(c);
+  return Object.keys(f).every(k => foto[k] === f[k]);
+}
+function transaccionCobro(c, cid, qIdx, qKey, accion, logPrevio, foto) {
   return DB.runTransaction(async (tx) => {
     const ref = CLI().doc(cid);
     const href = HIST().doc(logPrevio.id);
@@ -708,6 +795,9 @@ function transaccionCobro(c, cid, qIdx, qKey, accion, logPrevio) {
     const hsnap = await tx.get(href);
     if (hsnap.exists) return { yaAplicado: true };
     if (!snap.exists) { const err = new Error('El acreditado ya no existe en la nube'); err.code = 'hd/no-existe'; throw err; }
+    if (foto && !mismoPrestamo(foto, snap.data())) {
+      const err = new Error('El préstamo cambió en otro teléfono (renovación o cambio de monto/plazo)'); err.code = 'hd/otro-prestamo'; throw err;
+    }
     const fresh = {...c, ...snap.data(), id: cid};
     const res = calcularCobro(fresh, fresh.pagos, qIdx, qKey, accion, logPrevio);
     if (!res) return null;
@@ -747,6 +837,13 @@ async function procesarColaCobros() {
   // podría deshacer el cobro real de otro teléfono).
   const bloqueados = new Set();
   try {
+    // Primero lo que el SDK tenga pendiente (p. ej. un acreditado creado sin
+    // señal): si no, su cobro llegaría antes que él y sería rechazado
+    if (DB.waitForPendingWrites) {
+      try { await conTiempoLimite(DB.waitForPendingWrites(), 15000, 'Escrituras pendientes sin confirmar'); }
+      catch(e) { return { subidos, revisar, fallidos }; } // se reintenta después; el estado "subiendo" sigue visible
+      cola = leerCola();
+    }
     while (cola.length) {
       if (rescatePendiente()) break;
       const it = cola[0];
@@ -758,7 +855,7 @@ async function procesarColaCobros() {
       } else {
         const c = clientes.find(x => x.id === it.cid) || { id: it.cid, nombre: it.log.nombre, nq: it.nq, pq: it.log.monto };
         try {
-          const res = await conTiempoLimite(transaccionCobro(c, it.cid, it.qIdx, it.qKey, it.accion, it.log), 20000, 'La nube no respondió');
+          const res = await conTiempoLimite(transaccionCobro(c, it.cid, it.qIdx, it.qKey, it.accion, it.log, it.prestamo), 20000, 'La nube no respondió');
           if (res === null) {
             // La nube ya tenía esa quincena así: NO se subió nada
             moverARevision(it, 'revision', it.accion === 'PAGO'
@@ -774,7 +871,8 @@ async function procesarColaCobros() {
           }
         } catch(e) {
           if (esErrorDeRed(e)) break; // se reintenta después; no se pierde
-          moverARevision(it, 'fallido', e.message);
+          const perdido = e.code === 'hd/otro-prestamo' || e.code === 'hd/no-existe';
+          moverARevision(it, e.code === 'hd/otro-prestamo' ? 'revision' : 'fallido', e.message, perdido && it.accion === 'PAGO');
           bloqueados.add(it.cid);
           fallidos++;
           reportarError('Subir cobro pendiente de ' + nombre, e);
@@ -799,18 +897,15 @@ setInterval(() => { procesarColaCobros(); }, 30000);
 // Ajuste manual de monto/plazo/producto/quincenas pagadas sobre el dato más
 // reciente. Conserva los pagos individuales que ya existían y deja un
 // movimiento AJUSTE (monto 0, sin quincena: no cuenta como cobro).
-// moverDinero: el usuario confirmó que las quincenas que cambió a mano SÍ son
-// dinero (recibido hoy, o anotado por error): además del AJUSTE se registra
-// un PAGO o REVERSO por cada una, para que Cobrado cuadre con el saldo.
-function calcularAjuste(actual, nuevo, basicos, moverDinero = false) {
-  const nq = nuevo.nq;
-  const pagos = Array.isArray(actual.pagos)
-    ? actual.pagos.slice(0, nq)
-    : Array(nq).fill(false).map((_, j) => j < (actual.pagadas || 0));
-  while (pagos.length < nq) pagos.push(false);
+// motivo (ver preguntarAjuste): 'dinero' y 'error' registran además un PAGO o
+// REVERSO por cada quincena que cambió, para que Cobrado cuadre con el saldo.
+// 'renovacion' empieza un préstamo nuevo y conserva lo cobrado del anterior.
+function calcularAjuste(actual, nuevo, basicos, motivo = 'correccion') {
+  const nq = nuevo.nq, renovacion = motivo === 'renovacion', moverDinero = motivo === 'dinero' || motivo === 'error';
+  const pagosAntes = pagosDe(actual);
+  const pagos = Array.from({ length: nq }, (_, i) => !renovacion && !!pagosAntes[i]);
   const objetivo = Math.max(0, Math.min(nuevo.pagadas, nq));
   let cuenta = pagos.filter(Boolean).length;
-  const pagosAntes = [...pagos];
   for (let i = 0; i < nq && cuenta < objetivo; i++) if (!pagos[i]) { pagos[i] = true; cuenta++; }
   for (let i = nq - 1; i >= 0 && cuenta > objetivo; i--) if (pagos[i]) { pagos[i] = false; cuenta--; }
   const pagadas = cuenta;
@@ -823,11 +918,12 @@ function calcularAjuste(actual, nuevo, basicos, moverDinero = false) {
     id: nuevoLogId(), clienteId: actual.id, nombre: basicos.nombre,
     monto: 0, qIndex: null, qKey: null, accion: 'AJUSTE',
     detalle: `Pagadas ${antes.pagadas}→${pagadas} · Monto ${antes.monto}→${nuevo.monto} · Plazo ${antes.nq}→${nq} · Saldo ${antes.saldo}→${saldo}`,
-    antes, despues,
+    antes, despues, renovacion,
     fecha: now.toLocaleDateString('es-MX'), hora: now.toLocaleTimeString('es-MX'), ts: now.toISOString()
   };
   const movimientos = [];
-  if (moverDinero) pagos.forEach((pagada, i) => {
+  // Hasta el plazo más largo: al acortarlo también se quitan cuotas pagadas
+  if (moverDinero) Array.from({ length: Math.max(nq, pagosAntes.length) }, (_, i) => !!pagos[i]).forEach((pagada, i) => {
     if (pagada === !!pagosAntes[i]) return;
     const orig = pagada ? null : pagoVigenteDe(actual.id, i);
     if (!pagada && !orig) return; // nunca se contó como cobrado: nada que restar
@@ -835,11 +931,13 @@ function calcularAjuste(actual, nuevo, basicos, moverDinero = false) {
       id: nuevoLogId(), clienteId: actual.id, nombre: basicos.nombre,
       monto: orig ? orig.monto : nuevo.pq, qIndex: i, qKey: orig ? orig.qKey : curQKey(),
       accion: pagada ? 'PAGO' : 'REVERSO',
-      ...(pagada ? datosDelPrestamo({ ...actual, ...nuevo, inicio: basicos.inicio }, i) : {}),
+      ...(pagada ? datosDelPrestamo({ ...actual, ...nuevo, inicio: basicos.inicio }, i) : { anula: orig.id }),
       fecha: log.fecha, hora: log.hora, ts: log.ts
     });
   });
-  return { campos: { ...basicos, ...nuevo, nq, pagos, pagadas, saldo, alerta }, log, movimientos };
+  // prestamoTs identifica al préstamo: un cobro en cola del anterior no debe
+  // aplicarse al nuevo (ver mismoPrestamo)
+  return { campos: { ...basicos, ...nuevo, nq, pagos, pagadas, saldo, alerta, ...(renovacion ? { prestamoTs: log.ts } : {}) }, log, movimientos };
 }
 
 function camposCliente(r) {
@@ -877,6 +975,7 @@ async function registrarCobro(cid, qIdx, accion, opts = {}) {
   } finally {
     _cobrosEnCurso.delete(cid);
     renderCL();
+    renderC();
     renderDash();
   }
 }
@@ -886,7 +985,7 @@ async function _registrarCobro(c, cid, qIdx, accion, opts) {
   // lo que esté seleccionado en el Checklist.
   const orig = accion === 'REVERSO' ? pagoVigenteDe(cid, qIdx) : null;
   const qKey = orig ? orig.qKey : (opts.qKey || (accion === 'REVERSO' ? curQKey() : document.getElementById('qsel').value));
-  const montoOrig = orig && Number.isFinite(orig.monto) ? { monto: orig.monto } : {};
+  const montoOrig = orig ? { anula: orig.id, ...(Number.isFinite(orig.monto) ? { monto: orig.monto } : {}) } : {};
   let r = null, estado = 'ok';
 
   if (USE_FB) {
@@ -902,13 +1001,14 @@ async function _registrarCobro(c, cid, qIdx, accion, opts) {
     // la decisión "ya estaba cobrado" se toma con el dato más reciente.
     if (navigator.onLine && !enColaCliente && !rescatePendiente()) {
       try {
-        const res = await conTiempoLimite(transaccionCobro(c, cid, qIdx, qKey, accion, logPrevio), 15000, 'La nube no respondió');
+        const res = await conTiempoLimite(transaccionCobro(c, cid, qIdx, qKey, accion, logPrevio, fotoPrestamo(c)), 15000, 'La nube no respondió');
         r = (res && res.yaAplicado) ? null : res;
         hecho = true;
         if (res && res.yaAplicado) return { ok:true, estado:'ok', accion };
       } catch(e) {
         // Solo un problema de RED pasa a la cola; cualquier otro error se muestra
-        if (!esErrorDeRed(e)) throw e;
+        // (un acreditado recién creado aquí puede no haber subido todavía)
+        if (!esErrorDeRed(e) && !(e.code === 'hd/no-existe' && _hayEscriturasPendientes)) throw e;
         console.warn('HD Crédit — sin respuesta de la nube, el cobro queda en cola:', e.code || e.message);
       }
     }
@@ -918,7 +1018,7 @@ async function _registrarCobro(c, cid, qIdx, accion, opts) {
       r = calcularCobro(c, c.pagos, qIdx, qKey, accion, logPrevio);
       if (r) {
         const cola = leerCola();
-        cola.push({ cid, qIdx, qKey, accion, nq: c.nq, log: r.log, creado: new Date().toISOString() });
+        cola.push({ cid, qIdx, qKey, accion, nq: c.nq, log: r.log, prestamo: fotoPrestamo(c), creado: new Date().toISOString() });
         guardarCola(cola); // si no hay espacio lanza → error visible, el cobro no se da por hecho
         estado = 'pendiente';
         if (navigator.onLine) setTimeout(() => { procesarColaCobros(); }, 0);
