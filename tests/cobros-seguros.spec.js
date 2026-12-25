@@ -428,10 +428,10 @@ test('A4. con el almacenamiento lleno la pantalla se sigue actualizando y el err
 
 test.describe('M1. fecha local', () => {
   test.use({ timezoneId: 'America/Mexico_City' });
-  test('[reloj] a las 19:30 del 14 (hora México) la fecha de inicio es el 14, no el 15', async ({ page }) => {
+  test('[reloj] a las 19:30 del 14 (hora México) hoy es 14: propone el 30 de julio, no el 15 de agosto', async ({ page }) => {
     ctx = await arrancar(page, { reloj: '2026-08-14T19:30:00-06:00' });
     await page.evaluate(() => openNew());
-    await expect(page.locator('#f-ini')).toHaveValue('2026-08-14');
+    await expect(page.locator('#f-ini')).toHaveValue('2026-07-30');
   });
 });
 

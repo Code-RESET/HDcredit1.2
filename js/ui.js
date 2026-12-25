@@ -358,6 +358,7 @@ function renderDash() {
 ============================================================ */
 function renderC(list) {
   const data = list || clientesFiltrados();
+  pintarOcultos();
   const tb = document.getElementById('tb-c');
   if (!data.length) { tb.innerHTML='<tr><td colspan="12" style="text-align:center;padding:28px;color:var(--muted)">Sin acreditados</td></tr>'; return; }
   tb.innerHTML = data.map((c,i)=>{
@@ -400,19 +401,37 @@ function renderC(list) {
 
 // Búsqueda y filtros de Acreditados. renderC() siempre pasa por aquí: antes, al
 // llegar datos de la nube, la tabla volvía a mostrar a todos con el filtro puesto.
-function clientesFiltrados() {
+// Los ya pagados no salen por defecto; siguen guardados y se ven con "Ya pagados".
+function clientesFiltrados(est = document.getElementById('flt-est').value) {
   const q = document.getElementById('srch-c').value.trim().toLowerCase();
-  const est = document.getElementById('flt-est').value;
   const plazo = document.getElementById('flt-plazo').value;
   const prod = document.getElementById('flt-prod').value;
   return clientes.filter(c=>{
     const e = c.saldo===0?'liquidado':calcAlerta(c)==='ATRASADO'?'atrasado':'al_corriente';
     return (c.nombre||'').toLowerCase().includes(q)
-      && (!est||e===est)
+      && (est==='todos' || (est ? e===est : e!=='liquidado'))
       && (!plazo||String(c.nq)===plazo)
       && (!prod||(c.producto||'quincenal_fijo')===prod);
   });
 }
+// Aviso sobre la tabla: cuántos pagados no se están viendo (respetando la
+// búsqueda, para que un cliente viejo no parezca borrado) y botón para verlos.
+function pintarOcultos() {
+  const est = document.getElementById('flt-est').value;
+  const viendo = est === 'liquidado';
+  const n = clientesFiltrados('liquidado').length;
+  document.getElementById('c-ocultos').hidden = !(viendo || (est === '' && n > 0));
+  document.getElementById('c-ocultos-txt').textContent = viendo ? `Viendo ya pagados (${n})` : textoOcultos(n);
+  document.getElementById('c-ocultos-btn').textContent = viendo ? 'Volver a los que tienen saldo' : 'Ver pagados';
+}
+function textoOcultos(n) { return n === 1 ? '1 ya pagado oculto' : `${n} ya pagados ocultos`; }
+function alternarPagados() {
+  const sel = document.getElementById('flt-est');
+  sel.value = sel.value === 'liquidado' ? '' : 'liquidado';
+  renderC();
+}
+let _repVerPagados = false;
+function alternarPagadosRep() { _repVerPagados = !_repVerPagados; renderRep(); }
 let _filterCTimer;
 function filterC() {
   clearTimeout(_filterCTimer);
@@ -661,7 +680,12 @@ function renderRep() {
     <div class="sc w"><div class="si"><i class="fas fa-money-bill"></i></div><div class="sv">$${cap.toLocaleString('es-MX')}</div><div class="sl">Capital Total</div></div>
     <div class="sc d"><div class="si"><i class="fas fa-exclamation"></i></div><div class="sv">${morosos}</div><div class="sl">Morosos</div></div>
     <div class="sc i"><div class="si"><i class="fas fa-coins"></i></div><div class="sv">$${saldoT.toLocaleString('es-MX')}</div><div class="sl">Saldo por Cobrar</div></div>`;
-  document.getElementById('tb-rep').innerHTML = clientes.map(c=>{
+  // Las tarjetas de arriba suman a TODOS; solo la lista esconde a los pagados
+  const nPag = clientes.filter(c=>c.saldo===0).length;
+  document.getElementById('rep-ocultos').hidden = nPag === 0;
+  document.getElementById('rep-ocultos-txt').textContent = _repVerPagados ? `Incluye ya pagados (${nPag})` : textoOcultos(nPag);
+  document.getElementById('rep-ocultos-btn').textContent = _repVerPagados ? 'Ocultar pagados' : 'Ver pagados';
+  document.getElementById('tb-rep').innerHTML = clientes.filter(c=>_repVerPagados||c.saldo!==0).map(c=>{
     const est = c.saldo===0?'Liquidado':calcAlerta(c)==='ATRASADO'?'Atrasado':'Activo';
     const bc = est==='Liquidado'?'bi':est==='Atrasado'?'br':'bg';
     return `<tr>

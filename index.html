@@ -12,7 +12,7 @@
 <script>
   // Versión de esta página. js/app.js debe declarar la misma: si no coincide,
   // o un script no carga, se avisa en vez de dejar el login en "Cargando…".
-  window.HD_VERSION = '20261225';
+  window.HD_VERSION = '20261226';
   (function () {
     const OPCIONALES = /\/js\/(config-real|firebase-prueba\.local)\.js/;
     let scriptFallido = false;
@@ -224,6 +224,10 @@ select.fc option{background:var(--surface)}
 .sb i{color:var(--muted);font-size:.82rem}
 .sb input{background:none;border:none;color:var(--text);font-size:.87rem;flex:1;min-width:0}
 .sb input::placeholder{color:var(--muted)}
+.ocultos{padding:9px 18px;font-size:.78rem;color:var(--muted);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ocultos[hidden],.ini-nuevo[hidden]{display:none}
+.ini-nuevo{display:grid;grid-template-columns:auto 1fr;gap:8px}
+.ini-hint{font-size:.75rem;color:var(--muted)}
 .fsel{background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius);padding:7px 12px;color:var(--text);font-size:.83rem}
 .ts{overflow-x:auto;max-height:500px;overflow-y:auto}
 table{width:100%;border-collapse:collapse;font-size:.84rem}
@@ -637,10 +641,11 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
       <div class="tt">
         <div class="sb"><i class="fas fa-search"></i><input type="text" placeholder="Buscar..." id="srch-c" oninput="filterC()"></div>
         <select class="fsel" id="flt-est" onchange="filterC()">
-          <option value="">Todos</option>
+          <option value="">Con saldo</option>
           <option value="al_corriente">Al corriente</option>
           <option value="atrasado">Atrasados</option>
-          <option value="liquidado">Liquidados</option>
+          <option value="liquidado">Ya pagados</option>
+          <option value="todos">Todos</option>
         </select>
         <select class="fsel" id="flt-plazo" onchange="filterC()">
           <option value="">Plazos</option>
@@ -653,6 +658,7 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
           <option value="unico_30d">Préstamo 30 Días</option>
         </select>
       </div>
+      <div class="ocultos" id="c-ocultos" hidden><span id="c-ocultos-txt"></span><button class="btn btn-s btn-sm" id="c-ocultos-btn" onclick="alternarPagados()"></button></div>
       <div class="ts"><table><thead><tr>
         <th>#</th><th>Nombre</th><th>Monto</th><th>Pago Q</th>
         <th>Plazo</th><th>Q Pagadas</th><th>Progreso</th>
@@ -709,6 +715,7 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
     <div class="sg" id="rep-stats"></div>
     <div class="tw">
       <div style="padding:14px 18px;border-bottom:1px solid var(--border)"><strong style="font-family:'Syne',sans-serif">Resumen por Acreditado</strong></div>
+      <div class="ocultos" id="rep-ocultos" hidden><span id="rep-ocultos-txt"></span><button class="btn btn-s btn-sm" id="rep-ocultos-btn" onclick="alternarPagadosRep()"></button></div>
       <div class="ts"><table><thead><tr>
         <th>Nombre</th><th>Capital</th><th>Q Pagadas</th><th>Saldo</th><th>Estado</th>
       </tr></thead><tbody id="tb-rep"></tbody></table></div>
@@ -784,7 +791,14 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
         </select>
       </div>
       <div class="fg"><label id="lbl-pq">Pago Quincenal</label><input class="fc" id="f-pq" readonly placeholder="Calculado" style="color:var(--accent)"></div>
-      <div class="fg"><label>Fecha Inicio</label><input class="fc" type="date" id="f-ini"></div>
+      <div class="fg"><label>Fecha Inicio</label>
+        <input class="fc" type="date" id="f-ini">
+        <div class="ini-nuevo" id="ini-nuevo" hidden>
+          <select class="fc" id="f-ini-dia" aria-label="Día de inicio" onchange="elegirInicio()"></select>
+          <select class="fc" id="f-ini-mes" aria-label="Mes de inicio" onchange="elegirInicio()"></select>
+        </div>
+        <div class="ini-hint" id="f-ini-hint"></div>
+      </div>
       <div class="fg" id="fg-pagadas"><label id="lbl-pag">Q ya Pagadas</label><input class="fc" type="number" id="f-pag" value="0" min="0" step="1" inputmode="numeric"></div>
       <div class="fg full"><label>WhatsApp (10 dígitos)</label><input class="fc" id="f-tel" placeholder="5512345678"></div>
       <div class="fg full"><label>Notas</label><textarea class="fc" id="f-notas" rows="2" placeholder="Observaciones..."></textarea></div>
@@ -902,17 +916,17 @@ body.sin-sesion #sidebar,body.sin-sesion #ham,body.sin-sesion #err-badge,body.si
 </div>
 
 <!-- ?v= debe coincidir con HD_VERSION (arriba), sw.js y js/app.js -->
-<script src="js/datos.js?v=20261225"></script>
+<script src="js/datos.js?v=20261226"></script>
 <!-- Configuración del Firebase real: solo en la app publicada (el sitio de
      prueba no lo incluye; sin él, la app se detiene con un error claro) -->
-<script src="js/config-real.js?v=20261225"></script>
-<script src="js/sesion.js?v=20261225"></script>
-<script src="js/sync.js?v=20261225"></script>
-<script src="js/negocio.js?v=20261225"></script>
-<script src="js/ui.js?v=20261225"></script>
-<script src="js/export.js?v=20261225"></script>
-<script src="js/rescate.js?v=20261225"></script>
-<script src="js/app.js?v=20261225"></script>
+<script src="js/config-real.js?v=20261226"></script>
+<script src="js/sesion.js?v=20261226"></script>
+<script src="js/sync.js?v=20261226"></script>
+<script src="js/negocio.js?v=20261226"></script>
+<script src="js/ui.js?v=20261226"></script>
+<script src="js/export.js?v=20261226"></script>
+<script src="js/rescate.js?v=20261226"></script>
+<script src="js/app.js?v=20261226"></script>
 </body>
 </html>
 
