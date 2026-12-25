@@ -273,6 +273,18 @@ function waAll() {
 /* ============================================================
    RENDER DASHBOARD
 ============================================================ */
+// Línea para comparar con el banco: solo sale si en esas fechas se registraron
+// pagos que cuentan en otra quincena (si no, coincide con la tarjeta).
+function pintarRegistrado(id, qKey, vigentes) {
+  const r = registradoEnQuincena(qKey, vigentes), $ = n => '$' + n.toLocaleString('es-MX');
+  const [, mes, dia] = qKey.split('-').map(Number);
+  const el = document.getElementById(id);
+  const distinto = r.total !== cobradoEnQuincena(qKey, vigentes) || r.atrasos || r.adelantos;
+  el.style.display = distinto ? '' : 'none';
+  el.textContent = distinto ? `Registrado del ${dia === 15 ? 1 : 16} al ${dia}/${mes}: ${$(r.total)}`
+    + (r.atrasos ? ` · ${$(r.atrasos)} de quincenas anteriores` : '')
+    + (r.adelantos ? ` · ${$(r.adelantos)} adelantado` : '') : '';
+}
 function renderDash() {
   const morosos = clientes.filter(c=>calcAlerta(c)==='ATRASADO');
   const activos = clientes.filter(c=>c.saldo>0);
@@ -295,10 +307,12 @@ function renderDash() {
   set('s-qcobro', '$'+esperado.total.toLocaleString('es-MX'));
   const subMor = document.getElementById('s-qcobro-mor');
   if (subMor) {
-    if (esperado.atrasado > 0) { subMor.textContent = `⚠ $${esperado.atrasado.toLocaleString('es-MX')} vencido de quincenas anteriores`; subMor.style.display = ''; }
+    if (esperado.atrasado > 0) { subMor.textContent = `⚠ $${esperado.atrasado.toLocaleString('es-MX')} vencido de antes, aparte (no sumado)`; subMor.style.display = ''; }
     else subMor.style.display = 'none';
   }
   set('s-cobrado', '$'+cobrado.toLocaleString('es-MX'));
+  pintarRegistrado('s-cobrado-sub', qKey, vigentes);
+  pintarRegistrado('s-cobrado-prev-sub', getQuincenas(2)[0].key, vigentes);
   set('s-cobrado-prev', '$'+cobradoPrev.toLocaleString('es-MX'));
   // Ganancia real de la quincena actual: solo el interés de lo cobrado,
   // sin el capital que regresa (ver gananciaQuincena en negocio.js).
@@ -567,9 +581,9 @@ function renderCL() {
   const qKey = document.getElementById('qsel').value;
   const aviso = document.getElementById('cl-aviso');
   if (aviso) aviso.hidden = qKey === curQKey();
-  // Acreditados con algún pago EN PIE en la quincena elegida (si pagó dos y se
-  // revierte uno, sigue contando como cobrado)
-  const pagaron = new Set(pagosVigentes().filter(h => h.qKey === qKey && h.qIndex !== null).map(h => h.clienteId));
+  // Acreditados con la cuota de la quincena elegida ya cobrada (mismo criterio
+  // que el Panel): cobrar un atraso no la da por pagada
+  const pagaron = new Set(pagosVigentes().filter(h => h.qCobro === qKey && h.qIndex !== null).map(h => h.clienteId));
   // Calcular isPaid por adelantado para poder ordenar
   const activos = clientes
     // El checklist está organizado por quincena — el préstamo a 30 días no

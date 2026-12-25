@@ -28,7 +28,7 @@ async function abrir(page, fecha) {
 test('1. revertir un pago viejo corrige la quincena de ese pago, no la actual', async ({ page }) => {
   await abrir(page, '2026-12-10');
   const r = await page.evaluate(async () => {
-    clientes = [C('A', { inicio: '2026-11-05', pagadas: 1 }), C('B', { inicio: '2026-12-01' })];
+    clientes = [C('A', { inicio: '2026-11-16', pagadas: 1 }), C('B', { inicio: '2026-12-01' })];
     historial = [H('h1', 'A', 'PAGO', 0, '2026-11-20', '2026-11-30')];
     await registrarCobro('B', 0, 'PAGO');
     const antes = D(); await doReverso('A', 0);
@@ -42,24 +42,25 @@ test('1. revertir un pago viejo corrige la quincena de ese pago, no la actual', 
 test('1b. un reverso viejo mal etiquetado se corrige solo, y volver a cobrar cuenta una vez', async ({ page }) => {
   await abrir(page, '2026-12-10');
   const r = await page.evaluate(() => {
-    clientes = [C('A', { inicio: '2026-11-05', pagadas: 1 })];
+    clientes = [C('A', { inicio: '2026-12-01', pagadas: 1 })];
     historial = [H('h3', 'A', 'PAGO', 0, '2026-12-03', '2026-12-15'), H('h2', 'A', 'REVERSO', 0, '2026-12-02', '2026-12-15'), H('h1', 'A', 'PAGO', 0, '2026-11-20', '2026-11-30')];
     return D();
   });
   expect(r).toMatchObject({ cobrado: '$1,083', 'cobrado-prev': '$0' });
 });
 
-test('2. el cobro cuenta en la quincena en que se registra, no en la seleccionada', async ({ page }) => {
+test('2. el cobro cuenta en la quincena en que vencía, no en la seleccionada ni en la de registro', async ({ page }) => {
   await abrir(page, '2026-12-10');
   const r = await page.evaluate(async () => {
-    clientes = [C('A', { inicio: '2026-11-05' })]; historial = [];
-    document.getElementById('qsel').value = '2026-11-30'; renderCL();
+    clientes = [C('A', { inicio: '2026-11-16' })]; historial = [];
+    document.getElementById('qsel').value = '2026-10-31'; renderCL();
     const aviso = !document.getElementById('cl-aviso').hidden;
     await registrarCobro('A', 0, 'PAGO');
-    return { aviso, d: D() };
+    return { aviso, d: D(), reg: document.getElementById('s-cobrado-sub').textContent };
   });
   expect(r.aviso).toBe(true);
-  expect(r.d).toMatchObject({ cobrado: '$1,083', 'cobrado-prev': '$0', ganancia: '$250' });
+  expect(r.d).toMatchObject({ cobrado: '$0', 'cobrado-prev': '$1,083', ganancia: '$0' });
+  expect(r.reg).toBe('Registrado del 1 al 15/12: $1,083 · $1,083 de quincenas anteriores');
 });
 
 test('2b. el selector pasa a la quincena nueva con la app abierta', async ({ page }) => {
@@ -73,7 +74,7 @@ test('2b. el selector pasa a la quincena nueva con la app abierta', async ({ pag
 test('3. eliminar un acreditado conserva lo cobrado y su ganancia', async ({ page }) => {
   await abrir(page, '2026-12-10');
   const r = await page.evaluate(async () => {
-    clientes = [C('A', { inicio: '2026-11-20', pagadas: 1 })];
+    clientes = [C('A', { inicio: '2026-12-01', pagadas: 1 })];
     historial = [H('h1', 'A', 'PAGO', 0, '2026-12-02', '2026-12-15')];
     confirmDel('A'); const msg = document.getElementById('conf-msg').textContent;
     await delC('A');
@@ -107,16 +108,16 @@ for (const acepta of [true, false]) { // dinero/error frente a solo corregir
   test(`4b. subir quincenas pagadas a mano: ${acepta ? 'aceptar suma' : 'cancelar no suma'} a Cobrado; bajarlas lo resta`, async ({ page }) => {
     await abrir(page, '2026-12-10');
     const r = await page.evaluate(async acepta => {
-      clientes = [C('A', { inicio: '2026-11-05' })]; historial = [];
+      clientes = [C('A', { inicio: '2026-11-16' })]; historial = []; // vencen 30 nov y 15 dic
       const pon = async (n, m) => { editC('A'); document.getElementById('f-pag').value = n; const g = saveC(); responderAjuste(m); await g; return D(); };
       return { sube: await pon('2', acepta ? 'dinero' : 'correccion'), baja: await pon('1', acepta ? 'error' : 'renovacion') };
     }, acepta);
-    expect(r.sube).toMatchObject({ cobrado: acepta ? '$2,166' : '$0', saldo: '$4,332' });
-    expect(r.baja).toMatchObject({ cobrado: acepta ? '$1,083' : '$0', saldo: '$5,415' });
+    expect(r.sube).toMatchObject({ cobrado: acepta ? '$1,083' : '$0', 'cobrado-prev': acepta ? '$1,083' : '$0', saldo: '$4,332' });
+    expect(r.baja).toMatchObject({ cobrado: '$0', 'cobrado-prev': acepta ? '$1,083' : '$0', saldo: '$5,415' });
   });
 }
 
-test('5. Cobro Esperado sigue los vencimientos reales', async ({ page }) => {
+test('5. Cobro Esperado suma solo lo que vence en la quincena; los atrasos van aparte', async ({ page }) => {
   await abrir(page, '2026-12-24');
   const r = await page.evaluate(async () => {
     const con = (...cs) => { clientes = cs; historial = []; const d = D(); return [d.qcobro, d['qcobro-mor']]; };
@@ -128,16 +129,16 @@ test('5. Cobro Esperado sigue los vencimientos reales', async ({ page }) => {
       vencido30: con(C('V', { inicio: '2026-11-01', producto: 'unico_30d' })),
       sinFecha: con(C('S', { inicio: '' })),
     };
-    clientes = [C('L', { inicio: '2026-09-20', pagadas: 5 })]; historial = [];
+    clientes = [C('L', { inicio: '2026-10-01', pagadas: 5 })]; historial = [];
     const antes = D().qcobro; await registrarCobro('L', 5, 'PAGO'); const d = D();
     return { ...o, ultimo: [antes, d.qcobro, d.cobrado] };
   });
   expect(r.nuevo).toEqual(['$0', '']);
   expect(r.adelantado).toEqual(['$0', '']);
-  expect(r.atrasado[0]).toBe('$4,332'); // vencen 15 nov, 30 nov, 15 dic y 30 dic
+  expect(r.atrasado[0]).toBe('$1,083'); // la del 30 dic; las de 15 nov, 30 nov y 15 dic van aparte
   expect(r.atrasado[1]).toContain('$3,249');
   expect(r.vence31).toEqual(['$5,750', '']);
-  expect(r.vencido30[0]).toBe('$5,750');
+  expect(r.vencido30[0]).toBe('$0');
   expect(r.vencido30[1]).toContain('$5,750');
   expect(r.sinFecha).toEqual(['$1,083', '']);
   expect(r.ultimo).toEqual(['$1,083', '$1,083', '$1,083']);
@@ -180,14 +181,15 @@ test('8. tras revertir la Q1, el recargo y el atraso son de la Q1', async ({ pag
 
 test('9. Control de Cobros: segundo pago en la quincena, reverso parcial y liquidado', async ({ page }) => {
   await abrir(page, '2026-12-10');
-  await page.evaluate(() => { clientes = [C('A', { inicio: '2026-09-20', pagadas: 4 })]; historial = []; renderCL(); });
+  await page.evaluate(() => { clientes = [C('A', { inicio: '2026-10-01', pagadas: 4 })]; historial = []; renderCL(); });
   const cobrar = async sel => { await page.locator(sel).click(); await page.locator(sel).click({ force: true }); await page.waitForTimeout(300); };
   await cobrar('#cl-items [data-pago="A_4"]');
   await expect(page.locator('#cl-prog')).toHaveText('1 / 1 cobrados');
   await cobrar('#cl-items [data-pago="A_5"]');
   await expect(page.locator('#cl-prog')).toHaveText('1 / 1 cobrados');
   await expect(page.locator('#cl-items')).toContainText('Liquidado esta quincena');
-  expect((await page.evaluate(() => D())).cobrado).toBe('$2,166');
+  const d9 = await page.evaluate(() => [D().cobrado, document.getElementById('s-cobrado-sub').textContent]);
+  expect(d9).toEqual(['$1,083', 'Registrado del 1 al 15/12: $2,166 · $1,083 adelantado']);
   await page.evaluate(() => doReverso('A', 5));
   await expect(page.locator('#cl-prog')).toHaveText('1 / 1 cobrados');
   await expect(page.locator('#cl-items .pb2.ck')).toHaveCount(1);
@@ -230,7 +232,8 @@ test('H2. corregir el monto y anular el pago mal anotado no duplica; acortar el 
   });
   expect(r).toBe('$1,300');
   // 8 pagos de $667 = $5,336; quedan 6 cuotas: se restan 2
-  expect(await editar(page, { 'f-plazo': '6' }, 'error')).toMatchObject({ cobrado: '$4,002', saldo: '$0' });
+  expect(await editar(page, { 'f-plazo': '6' }, 'error')).toMatchObject({ saldo: '$0' });
+  expect(await page.evaluate(() => pagosVigentes().reduce((a, h) => a + h.monto, 0))).toBe(4002);
 });
 
 test('M7. "No guardar" no cambia nada y deja volver a guardar', async ({ page }) => {
@@ -349,7 +352,7 @@ test.describe('M8. señal muy débil', () => {
 test('P1. los ya pagados no salen en Acreditados ni Reportes, pero se pueden consultar', async ({ page }) => {
   await abrir(page, '2026-12-10');
   const antes = await page.evaluate(() => {
-    clientes = [C('ACTIVO', { inicio: '2026-12-01' }), C('VIEJO', { inicio: '2026-08-01', pagadas: 6 }), C('VIEJO30', { inicio: '2026-10-01', producto: 'unico_30d', pagadas: 1 })];
+    clientes = [C('ACTIVO', { inicio: '2026-12-01' }), C('VIEJO', { inicio: '2026-09-20', pagadas: 6 }), C('VIEJO30', { inicio: '2026-10-01', producto: 'unico_30d', pagadas: 1 })];
     historial = [H('h1', 'VIEJO', 'PAGO', 5, '2026-12-02', '2026-12-15')];
     gv('clientes'); return D();
   });
@@ -445,4 +448,37 @@ test('P5. todos los días de 3 años: propone 15/30 y el primer pago quincenal e
     return m;
   });
   expect(malos).toEqual([]);
+});
+
+/* ───────────── v20261227: cada cobro cuenta en la quincena en que vencía ───────────── */
+test('Q1. quincena nueva: lo del 15 registrado después no ensucia la actual (con datos viejos)', async ({ page }) => {
+  await abrir(page, '2026-12-25');
+  const r = await page.evaluate(async () => {
+    // A pagó a tiempo; B pagó la del 15 el día 18, sin `vence` guardado; C debe la del 15
+    clientes = [C('A', { inicio: '2026-12-01', pagadas: 1 }), C('B', { inicio: '2026-12-01', pagadas: 1 }), C('C', { inicio: '2026-12-01' })];
+    historial = [H('h2', 'B', 'PAGO', 0, '2026-12-18', '2026-12-31'), H('h1', 'A', 'PAGO', 0, '2026-12-14', '2026-12-15')];
+    refresh();
+    const sub = i => document.getElementById(i).textContent;
+    const uno = { ...D(), reg: sub('s-cobrado-sub'), regPrev: sub('s-cobrado-prev-sub'), lista: sub('cl-prog') };
+    await registrarCobro('A', 1, 'PAGO'); // la del 30
+    await registrarCobro('C', 0, 'PAGO'); // el atraso del 15
+    return { uno, dos: D(), lista: sub('cl-prog') };
+  });
+  // Esperado: las 3 cuotas del 30; el atraso de C va aparte y sin recargos
+  expect(r.uno).toMatchObject({ qcobro: '$3,249', cobrado: '$0', ganancia: '$0', 'cobrado-prev': '$2,166', lista: '0 / 3 cobrados' });
+  expect(r.uno['qcobro-mor']).toContain('$1,083 vencido de antes');
+  expect(r.uno.reg).toBe('Registrado del 16 al 31/12: $1,083 · $1,083 de quincenas anteriores');
+  expect(r.uno.regPrev).toBe('Registrado del 1 al 15/12: $1,083');
+  expect(r.dos).toMatchObject({ qcobro: '$3,249', cobrado: '$1,083', 'cobrado-prev': '$3,249', 'qcobro-mor': '' });
+  expect(r.lista).toBe('1 / 3 cobrados');
+});
+
+test('Q2. eliminar o renovar no mueve de quincena un pago viejo sin vencimiento guardado', async ({ page }) => {
+  await abrir(page, '2026-12-25');
+  const preparar = () => page.evaluate(() => { clientes = [C('A', { inicio: '2026-12-01', pagadas: 1 })];
+    historial = [H('h1', 'A', 'PAGO', 0, '2026-12-18', '2026-12-15')]; });
+  await preparar();
+  expect(await page.evaluate(async () => { await delC('A'); return D(); })).toMatchObject({ cobrado: '$0', 'cobrado-prev': '$1,083' });
+  await preparar();
+  expect(await editar(page, { 'f-pag': '0', 'f-ini': '2026-12-15' }, 'renovacion')).toMatchObject({ cobrado: '$0', 'cobrado-prev': '$1,083' });
 });

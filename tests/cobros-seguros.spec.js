@@ -1015,7 +1015,7 @@ test.describe('MEDIO 3: la cola no se adelanta al rescate', () => {
 /* ───────────── Revisión general (v20261225): nube y varios teléfonos ───────────── */
 test.describe('Revisión general: nube', () => {
   const K = 'usuarios/compartido/clientes/c_prueba_1';
-  const cobrado = page => page.evaluate(() => { renderDash(); return document.getElementById('s-cobrado').textContent; });
+  const cobrado = page => page.evaluate(() => pagosVigentes().reduce((a, h) => a + h.monto, 0));
   const volverLaRed = page => page.evaluate(async () => { window.__online = true; return procesarColaCobros(); });
   const sinRed = async page => {
     await modoFirebaseFalso(page, { online: false, cliente: CLIENTE });
@@ -1050,7 +1050,7 @@ test.describe('Revisión general: nube', () => {
     await page.evaluate(async K => { clientes = [{ ...window.__fs.store.get(K), id: 'c_prueba_1' }]; historial = []; abrirRevision(); }, K);
     await page.click('#revq-body >> text=contar en Cobrado');
     await expect(page.locator('#revq-body')).toContainText('No hay cobros por revisar');
-    expect(await cobrado(page)).toBe('$1,083');
+    expect(await cobrado(page)).toBe(1083);
     expect(await page.evaluate(K => window.__fs.store.get(K).pagadas, K)).toBe(0);
   });
 
@@ -1073,7 +1073,7 @@ test.describe('Revisión general: nube', () => {
     await page.click('#rest-ok');
     await expect(page.locator('#m-restaurar')).not.toHaveClass(/open/);
     const r = await page.evaluate(async () => {
-      const leer = async () => { historial = (await HIST().get()).docs.map(d => d.data()); return cobradoEnQuincena(curQKey()); };
+      const leer = async () => { historial = (await HIST().get()).docs.map(d => d.data()); return pagosVigentes().reduce((a, h) => a + h.monto, 0); };
       const antes = await leer();
       clientes = (await CLI().get()).docs.map(d => ({ ...d.data(), id: d.id }));
       await registrarCobro('c_prueba_1', 0, 'PAGO');
